@@ -11,6 +11,11 @@ export interface UndoEntry {
   readonly original: string
   /** The enhanced text that was applied (identifies when the entry is stale). */
   readonly applied: string
+  /**
+   * The leading command chip token the replacement kept out of the rewrite, so
+   * undoing rebuilds the chip instead of leaving the spelling behind as text.
+   */
+  readonly prefix?: string
 }
 
 /** Mutable undo store over a session-keyed map of depth-limited stacks. */

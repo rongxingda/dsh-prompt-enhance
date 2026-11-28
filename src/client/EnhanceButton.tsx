@@ -17,6 +17,7 @@ import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { EnhanceError } from '../shared/protocol'
 import { checkInputText } from '../shared/validate'
 import { EnhanceClientError, requestEnhance, requestEnhanceStream } from './enhance-client'
+import { writeDraft } from './draft-write'
 import { ResultPanel } from './ResultPanel'
 import * as ui from './ui-state'
 import { getClientSettings, subscribeClientSettings } from './settings'
@@ -72,46 +73,6 @@ function stringOf(value: unknown): string {
 function leadingCommandOf(draft: string): string | undefined {
   const match = /^\/[^\s/]+/.exec(draft)
   return match === null ? undefined : match[0]
-}
-
-/** The semantic draft write the session input implements, wider than the published type. */
-interface CommandDraft {
-  readonly text: string
-  readonly references: readonly never[]
-  readonly command: { readonly token: string }
-}
-
-/**
- * Fill a draft back, restoring its command chip when it has one.
- *
- * `InputActions.setDraft` is declared `(text: string) => void`, but the session
- * input it is bound to resolves a semantic document: the host's
- * `resolveDraftInput()` reads `text`, `references`, `quotes` and
- * `command.token`, and the token path records a `pendingCommand` and calls
- * `restoreCommand()` so the chip is rebuilt. Writing a claimed draft back as a
- * plain string is lossy — the chip is not rebuilt, and the submit machine is
- * left holding a claim whose token span no longer exists.
- *
- * The wider shape is therefore reached through exactly one cast, confined to
- * this function, and only for drafts that actually carry a token. A host that
- * drops it degrades to the plain string (the text survives, the chip does not)
- * instead of throwing out of the click handler. Checked against the
- * `dsh-client-ui-conversation` builds for `0.2.1-rc.5` and `0.2.2-rc.5`.
- * @param actions - the session's public input actions.
- * @param text - the complete draft to write, token included.
- * @param commandToken - the leading chip token, or undefined for an ordinary draft.
- */
-function writeDraft(actions: EnhanceButtonProps['inputActions'], text: string, commandToken: string | undefined): void {
-  if (commandToken === undefined || commandToken === '') {
-    actions.setDraft(text)
-    return
-  }
-  const writeDocument = actions.setDraft as unknown as (draft: CommandDraft) => void
-  try {
-    writeDocument({ text, references: [], command: { token: commandToken } })
-  } catch {
-    actions.setDraft(text)
-  }
 }
 
 /** One composer's enhance trigger. */
@@ -270,13 +231,15 @@ export function EnhanceButton(props: EnhanceButtonProps): ReactNode {
     const next = panel.prefix === undefined || panel.prefix === ''
       ? panel.result.text
       : `${panel.prefix} ${panel.result.text}`
-    ui.pushUndo(uiKey, { original: draft, applied: next })
     // The chip must be rebuilt after the fill-back, so a claimed draft goes
     // through the semantic-document write; a draft with no published claim
     // keeps the plain string (there is nothing to restore).
     const token = panel.prefix !== undefined && panel.prefix !== '' && claimToken !== undefined
       ? panel.prefix
       : undefined
+    // The undo entry carries the token too, so undoing a command draft
+    // restores the chip instead of leaving the spelling as literal text.
+    ui.pushUndo(uiKey, { original: draft, applied: next, ...(token === undefined ? {} : { prefix: token }) })
     writeDraft(inputActions, next, token)
     ui.closePanel()
   }, [claimToken, draft, inputActions, panel, uiKey])

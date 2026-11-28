@@ -238,9 +238,12 @@ describe('claimed command chip (/plan)', () => {
     expect(typeof applied).toBe('object')
     expect((applied as { command?: { token: string } }).command).toEqual({ token: '/计划' })
 
-    // Undo restores the full original draft, command included.
+    // Undo restores the full original draft, command included — through the
+    // same semantic write, so the chip comes back instead of the spelling.
     fireEvent.click(screen.getByRole('button', { name: zh['undo.undo'] }))
-    expect(setDraft).toHaveBeenLastCalledWith('/计划 把登录页做成暗色主题')
+    const undone = setDraft.mock.lastCall?.[0] as string | { text: string; command?: { token: string } }
+    expect(typeof undone === 'object' ? undone.text : undone).toBe('/计划 把登录页做成暗色主题')
+    expect(typeof undone === 'object' ? undone.command : undefined).toEqual({ token: '/计划' })
   })
 
   // The wider draft shape is a host implementation detail, not a published

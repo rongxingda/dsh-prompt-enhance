@@ -11,6 +11,7 @@ import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as ui from './ui-state'
+import { writeDraft } from './draft-write'
 import { useSessionKey } from './session-key'
 
 /** Props of the input.dock entry: the InputZone owner share + session kit + locale seat. */
@@ -40,7 +41,7 @@ export function UndoBar(props: UndoBarProps): ReactNode {
   if (entry === undefined || entry.applied !== draft) return null
 
   const undo = (): void => {
-    inputActions.setDraft(entry.original)
+    writeDraft(inputActions, entry.original, entry.prefix)
     ui.popUndo(uiKey)
   }
   const dismiss = (): void => {
