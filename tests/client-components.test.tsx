@@ -243,6 +243,26 @@ describe('claimed command chip (/plan)', () => {
     expect(setDraft).toHaveBeenLastCalledWith('/计划 把登录页做成暗色主题')
   })
 
+  // The wider draft shape is a host implementation detail, not a published
+  // contract: a host that rejects it must still receive the text, and the click
+  // must not throw out of the handler.
+  it('falls back to the plain draft when the host rejects the semantic form', async () => {
+    const input = makeFakeInput({ draft: '/计划 把登录页做成暗色主题', phase: 'claimed', claim: { token: '/计划 ' } })
+    const setDraft = vi.fn((draft: string | { text: string }) => {
+      if (typeof draft !== 'string') throw new TypeError('draft must be a string')
+      input.set({ draft })
+    })
+    renderComposer(input, { setDraft } as never, 's7')
+    vi.mocked(requestEnhance).mockResolvedValue({ text: '正文', provider: 'p', model: 'm', elapsedMs: 2 })
+
+    fireEvent.click(enhanceButton())
+    expect(await screen.findByText('正文')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: zh['panel.apply'] }))
+
+    expect(setDraft).toHaveBeenCalledTimes(2)
+    expect(setDraft).toHaveBeenLastCalledWith('/计划 正文')
+  })
+
   it('refuses a claimed command with no body yet, and calls no model', () => {
     const input = makeFakeInput({ draft: '/计划 ', phase: 'claimed', claim: { token: '/计划 ' } })
     renderComposer(input, { setDraft: vi.fn() } as never, 's4')
