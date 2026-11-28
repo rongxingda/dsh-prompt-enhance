@@ -2,6 +2,20 @@
 
 All notable changes are documented here. Versions follow [npm](https://www.npmjs.com/package/dsh-prompt-enhance); releases from **0.2.3** onward also have a [GitHub Release](https://github.com/rongxingda/dsh-prompt-enhance/releases) page with notes (0.2.0–0.2.2 are tagged but have no Release page — see this file for their notes).
 
+## 0.3.5 (2026-11-29)
+
+The half of `#10` that 0.3.4 held back — enhancing a draft that starts with a command chip — now ships with its author's commit intact, plus the two things it needed before that was defensible: the write that rebuilds the chip lives behind one guarded adapter, and the undo path uses it as well.
+
+**`claimed` is not busy.** Picking `/计划` inserts a command chip in front of the composer and puts the submit machine in `phase: 'claimed'` — the exact state a user is in after choosing a command and typing the request. The guard treated every phase but `plain` as "busy (submitting)" and refused, so an entire class of prompts could not be enhanced at all, and the message blamed a submission that was not happening. Only the genuinely busy phases (`adjudicating`, `submitting`, `sending`) refuse now, and they say what they mean.
+
+**The token is not prose.** When a claim is present the leading token is split off and only the body goes to the model — rewriting the command itself would turn it into text — and the body is what `maxInputChars` counts, so a command chip no longer eats into the draft's budget. A claimed command with no body yet gets its own message instead of an empty-draft refusal, and a leading `/` token the plugin cannot match against the published claim is refused rather than rewritten blindly.
+
+**The fill-back rides an unpublished shape, so it is quarantined.** Restoring the chip means handing the host `{ text, references, command: { token } }`. The host implements it — `resolveDraftInput()` reads that shape, records a `pendingCommand` and calls `restoreCommand()` — but `InputActions.setDraft` is published as `(text: string) => void`, and writing a claimed draft back as a plain string is lossy twice over: the chip is not rebuilt, and the machine is left holding a claim whose token span no longer exists. Rather than cast at the call site, the whole write now lives in `src/client/draft-write.ts`: one cast, only for drafts that carry a token, wrapped so a host that rejects the wider shape still receives the plain string — the text survives, the chip does not, and nothing throws out of the click. Checked against the `dsh-client-ui-conversation` builds for `0.2.1-rc.5` and `0.2.2-rc.5`.
+
+**Undo had the same hole.** The bar wrote `setDraft(original)` — a plain string — so undoing a command draft brought the spelling back as literal text and left the claim pointing at a span that no longer existed. Undo entries now carry the token, and the bar goes through the same module.
+
+Verification: five new cases in `tests/client-components.test.tsx` (body-only rewrite with the token restored, empty body after the command, token split from the draft when the host publishes no claim, the untouched busy guard, and the degradation path where the host rejects the semantic form). **Four of the five fail on `2e0822f`**; the fifth is the guard that must survive the change. The undo assertion was tightened to demand the semantic form and **fails on `e204825`** with `expected undefined to deeply equal { token: "/计划" }`. Suite: **24 files / 261 cases green**; `lib/` rebuilt; typecheck clean; both READMEs document the supported case and that apply *and* undo rebuild the chip.
+
 ## 0.3.4 (2026-11-03)
 
 Two changes that make the plugin cheaper and less likely to refuse an ordinary draft, plus the `0.2.1-rc.5` adaptation that shipped as `0.3.3` and never reached npm (it changed no production file, so there was nothing to publish on its own). Both feature halves arrived as outside pull requests — `#8` and the first commit of `#10` — and are landed with their authors' commits intact.

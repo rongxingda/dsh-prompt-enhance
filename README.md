@@ -157,7 +157,7 @@ Set `systemPrompt` in the settings to use your own strategy; `strategyMode` deci
 | Empty / whitespace / invisible-only draft | Local refusal: "input box is empty" |
 | Draft over `maxInputChars` | Rejected locally and at the route with exact counts; **no auto-truncation** |
 | Images attached but no text | Refused: text-only feature |
-| Command chip at the start of the draft (e.g. `/计划`) | Supported: the token stays out of the rewrite and is put back in front of the result; a command with no text after it is refused with its own message |
+| Command chip at the start of the draft (e.g. `/计划`) | Supported: the token stays out of the rewrite and is put back in front of the result **as a chip, on apply and on undo**; a command with no text after it is refused with its own message |
 | File-reference chips in the draft | Refused: fill-back would destroy the chips |
 | Submitting / busy phase or a request already in flight | Refused with "try again in a moment" |
 | Per-minute cap exceeded | `429` (`rate-limit`) with a `Retry-After` in seconds; the host message names the exact wait. The window counts successful calls only — failures do not consume it |
