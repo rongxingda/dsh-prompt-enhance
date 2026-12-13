@@ -104,6 +104,7 @@ describe('resolveConfig', () => {
       'maxConcurrent', 'maxInputChars', 'maxOutputTokens', 'model',
       'provider', 'rateLimitPerMinute', 'reasoningEffort',
       'shortcut', 'strategyMode', 'streaming', 'systemPrompt', 'temperature', 'timeoutMs',
+      'trustedHosts',
     ])
   })
 
@@ -152,6 +153,53 @@ describe('resolveConfig', () => {
     delete missing.reasoningEffort
     expect(resolveConfig(missing as typeof DEFAULT_CONFIG).reasoningEffort).toBe('off')
     expect(resolveConfig({ ...DEFAULT_CONFIG, reasoningEffort: 'turbo' as never }).reasoningEffort).toBe('off')
+  })
+
+  it('defaults trustedHosts to an empty list and tolerates older sections without it', () => {
+    expect(DEFAULT_CONFIG.trustedHosts).toEqual([])
+    expect(resolveConfig({ ...DEFAULT_CONFIG }).trustedHosts).toEqual([])
+    const missing = { ...DEFAULT_CONFIG } as Partial<typeof DEFAULT_CONFIG>
+    delete missing.trustedHosts
+    expect(resolveConfig(missing as typeof DEFAULT_CONFIG).trustedHosts).toEqual([])
+  })
+
+  it('normalizes, lowercases, and deduplicates valid trustedHosts entries', () => {
+    const resolved = resolveConfig({
+      ...DEFAULT_CONFIG,
+      trustedHosts: [
+        ' DSH.Example.COM ',
+        'dsh.example.com',
+        'dsh.example.com:8443',
+        'dsh.example.com:443',
+        '192.168.1.10:3080',
+        '[FD00::1]:8443',
+      ],
+    })
+    expect(resolved.trustedHosts).toEqual([
+      'dsh.example.com',
+      'dsh.example.com:8443',
+      'dsh.example.com:443',
+      '192.168.1.10:3080',
+      '[fd00::1]:8443',
+    ])
+  })
+
+  it('rejects malformed, wildcard, non-array, and loopback trustedHosts entries', () => {
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: 'dsh.example.com' as never })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: [123 as never] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: [''] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['   '] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['https://dsh.example.com'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['dsh.example.com/path'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['user@dsh.example.com'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['*.example.com'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['*'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['dsh.example.com:'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['dsh.example.com:080'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['fd00::1'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['localhost'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['127.0.0.1:3080'] })).toThrow(/trustedHosts/)
+    expect(() => resolveConfig({ ...DEFAULT_CONFIG, trustedHosts: ['[::1]:3080'] })).toThrow(/trustedHosts/)
   })
 })
 

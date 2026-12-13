@@ -131,6 +131,7 @@ dsh plugin --profile web remove dsh-prompt-enhance
 | `contextAware` | `true` | 读取当前对话的近期历史,用于消解代词、补全已声明的约束、镜像已确立的栈与术语。无会话、无历史、或关闭此开关时,自动回退为单条增强——上下文是优化、不是前置条件。**隐私:** 装配好的历史片段会随草稿一起发给当前配置的 LLM;若当前会话含密钥、token、内部代号等敏感内容,请关闭 `contextAware`(或先结束该会话再开新会话增强) |
 | `contextMaxMessages` | `8` | 上下文窗口广度——最多参考多少条 user/assistant 轮;`0` 表示不参考 |
 | `contextMaxChars` | `4000` | 上下文窗口深度——历史片段的字符预算,从最新一条起向前装配;`0` 表示不参考 |
+| `trustedHosts` | `[]` | **旧宿主显式白名单(`dsh <= 0.2.2`)**——经反向代理或局域网访问 `dsh web` 时额外放行的裸 `host` 或 `host:port`(如 `dsh.example.com`、`192.168.1.10:3080`;禁止写协议、路径、通配符或回环地址)。在 **`dsh >= 0.2.3`** 上无需填写:宿主 webserver 已自带统一鉴权(含 `--trusted-host` 与会话 token/cookie)并向路由传入已验证的 `peer`,插件会自动放行。**安全提示:** `dsh <= 0.2.2` 的插件路由无独立 token,仅在反向代理层已开启访问鉴权且透传原始 `Host` 头时填写 |
 | `provider` + `model` 取值 | — | 与 harness 设置一致:设置文件 `llm-pi-ai.providers` 下的键就是 provider(如 `zhipu`、`muyuu`),其 `models[].id` 就是 model(如 `glm-5.3-flash`)。示例:`provider: zhipu` + `model: glm-5.3-flash` |
 
 **模型路由优先级:** 设置成对覆盖 → 当前会话请求头中记录的路由 → 全局默认模型(`agent-default-model`)。三者都指不出路由时(例如全新会话且无默认模型),插件给出可操作的报错而不是乱猜。
@@ -208,14 +209,14 @@ dsh plugin --profile web remove dsh-prompt-enhance
 
 ## 安全模型
 
-增强路由由你自己的 dsh 宿主提供服务,**仅限本机访问**:
+增强路由由你自己的 dsh 宿主提供服务,**默认仅限本机访问**,并按宿主版本提供两条显式远程访问路径:
 
-- **套接字栅栏** —— 非回环地址(`127.0.0.1` / `::1` 之外)的请求一律拒绝。注意这意味着*本机任意进程*都可以调用该路由;路由本身不带用户鉴权。
-- **Host 白名单** —— 路由同时校验 `Host` 头是否为 `localhost` / `127.0.0.1` / `[::1]`,可防御 DNS 重绑定(重绑定的攻击者域名虽然落在回环套接字上,但携带的是攻击者主机名,会被拒绝)。响应均为 `cache-control: no-store`。
+- **宿主统一鉴权放行(`dsh >= 0.2.3`)** —— 新版宿主默认对所有注册路由启用 `auth: 'required'`,先经 `webserver/authorize` 校验宿主 `--trusted-host` / `Host` / `Origin` / `Sec-Fetch-Site` 与会话 token/cookie(或远程中继的 peer 鉴权),通过后才把已验证的 `peer` 对象传给路由 handler。收到 `peer` 时插件直接信任宿主准入,远程/移动端开箱即用、无需额外配置;同时 `enabled` 开关、方法、`Content-Type`、请求体上限、并发与限流守卫仍全部生效。
+- **套接字栅栏(`dsh <= 0.2.2` 默认)** —— 未收到宿主 `peer` 且 `trustedHosts` 为空时,非回环地址(`127.0.0.1` / `::1` 之外)的请求一律拒绝。注意这意味着旧宿主上*本机任意进程*都可以调用该路由;路由本身不带用户鉴权。
+- **Host 白名单与 DNS 重绑定防御** —— 默认回环路径同时校验 `Host` 头是否为 `localhost` / `127.0.0.1` / `[::1]` 并拒绝 `Sec-Fetch-Site: cross-site`。响应均为 `cache-control: no-store`。
 - **滥用上限** —— `Origin` 门拒绝来自非本地页面的浏览器调用,也拒绝来自**其他本地端口**的页面(来源端口必须等于本次请求被投递到的端口,所以 `localhost:4000` 上的开发工具花不掉你的模型额度);路由还执行并发上限(`maxConcurrent`,默认 2)与每分钟限流(`rateLimitPerMinute`,默认 10),超限返回 `429`。这两项计数保存在**单个宿主进程的内存中**——多进程、cluster 或多个 profile 同时挂载时各自独立计数,全局上限会被突破;本插件只支持单进程部署,也不提供共享限流存储。
-- **代理请求拒绝** —— 携带 `X-Forwarded-For` / `Forwarded` 头的请求直接拒绝:这些头只会在链路上存在代理时出现,而代理场景不在本路由的信任模型内。
+- **代理请求与显式 `trustedHosts`(`dsh <= 0.2.2`)** —— 携带 `X-Forwarded-For` / `Forwarded` 头的请求默认一律拒绝。若你在旧版宿主(`<= 0.2.2`)上经反向代理或远程中继访问,可在设置 `trustedHosts` 中显式填入外部访问的裸 `host` 或 `host:port`(默认空)。走该白名单路径时,`Host` 必须命中白名单、`Sec-Fetch-Site: cross-site` 仍被拒绝,且浏览器携带的 `Origin` 必须与 `Host` 严格同源同端口。因 `<= 0.2.2` 宿主没有路由级 token 鉴权,**务必在反向代理/中继层自行开启身份认证**,并配置透传原始 `Host` 头(如 Nginx 的 `proxy_set_header Host $http_host;`)。条件允许时更推荐升级至 `dsh >= 0.2.3` 以使用宿主原生鉴权。
 - **请求级超时由宿主与 Node 兜底** —— 插件层只限制 body 字节数(含 Content-Length 快速拒绝)与单次模型调用的 `timeoutMs`;连接级超时(headers timeout / request timeout / keep-alive)是共享 `http.Server` 的 server 级配置,插件不覆盖,由宿主与 Node 默认值(headers 60 秒 / request 300 秒)兜底。
-- **不要经反向代理暴露** —— 若把 dsh web 放在监听局域网的代理后面,外部调用者在路由看来就是回环地址,栅栏形同虚设。除非在代理层自行加鉴权,否则不要暴露。
 - **提示注入边界** —— 草稿被框在 `<raw_prompt>` 标签之间,草稿内的字面闭合标签会被中和,策略提示词把框内文本视为纯数据——降低简单标签逃逸的风险;基于提示词的边界是尽力而为,并非完整防护。增强只使用你自己的凭据,结果也只回显给你本人。
 - **会话上下文数据外发** —— `contextAware` 默认开启时,本插件会装配当前会话近期的 `user`/`assistant` 历史(条数与字符数受 `contextMaxMessages` / `contextMaxChars` 限制),随草稿一起发给当前配置的 LLM。该历史可能携带你之前在会话里输入过的密钥、token、内网主机名、客户名称等,模型提供方会**原文看到**。把 `contextAware` 视为隐私边界:不该外发的会话先关闭该开关,或结束会话、开新会话再增强。策略提示词里关于上下文的硬性约束可以禁止模型「基于上下文凭空加东西」,但**无法撤回已经发出去的内容**。
 

@@ -47,6 +47,18 @@ interface AdmissionGate {
 }
 
 /**
+ * Whether the host webserver already admitted the request through its own
+ * authentication pipeline. `dsh >= 0.2.3` runs `webserver/authorize` (host
+ * `--trusted-host` / Origin / Sec-Fetch-Site plus owner token/cookie) before
+ * dispatching to a route handler and passes a live `PeerScope` object as the
+ * third argument. Older hosts (`<= 0.2.2`) invoke `handler(req, res)` with two
+ * arguments, leaving `peer` undefined so the plugin's own fence stays in force.
+ */
+function isHostAuthenticated(peer: unknown): boolean {
+  return peer !== undefined && peer !== null && typeof peer === 'object'
+}
+
+/**
  * Serve one enhance POST against the request envelope.
  * @param ctx - registrant context (llm, optional sessions/settings).
  * @param readConfig - per-request config reader.
@@ -57,11 +69,37 @@ interface AdmissionGate {
  * @param stream - whether to answer with an SSE stream of incremental frames
  *   instead of one JSON envelope. Both modes share the whole admission path;
  *   only the response shape differs.
+ * @param peer - host-authenticated peer scope on `dsh >= 0.2.3`, or `undefined`
+ *   on older hosts that perform no route-level authentication.
  */
-async function serveEnhance(ctx: Context, readConfig: () => Config, gate: AdmissionGate, pathname: string, req: IncomingMessage, res: ServerResponse, stream: boolean): Promise<void> {
-  if (!isTrustedRequest(req)) {
-    writeJson(res, 403, { ok: false, error: { code: 'internal', message: 'forbidden: loopback-only' } })
-    return
+async function serveEnhance(ctx: Context, readConfig: () => Config, gate: AdmissionGate, pathname: string, req: IncomingMessage, res: ServerResponse, stream: boolean, peer?: unknown): Promise<void> {
+  let cachedConfig: Config | undefined
+  const getConfig = (): Config => {
+    if (cachedConfig === undefined) cachedConfig = readConfig()
+    return cachedConfig
+  }
+  if (!isHostAuthenticated(peer)) {
+    let trusted = isTrustedRequest(req)
+    let hasAllowlist = false
+    if (!trusted) {
+      let trustedHosts: readonly string[] = []
+      try {
+        trustedHosts = getConfig().trustedHosts
+      } catch {
+        // An invalid section must fail closed (403) for untrusted callers
+        // rather than leaking config diagnostics before the fence.
+        trustedHosts = []
+      }
+      hasAllowlist = trustedHosts.length > 0
+      if (hasAllowlist) trusted = isTrustedRequest(req, trustedHosts)
+    }
+    if (!trusted) {
+      writeJson(res, 403, {
+        ok: false,
+        error: { code: 'internal', message: hasAllowlist ? 'forbidden: untrusted host' : 'forbidden: loopback-only' },
+      })
+      return
+    }
   }
   // One route, two exact endpoints (one-shot JSON / incremental SSE):
   // anything else under the prefix is unknown.
@@ -80,7 +118,7 @@ async function serveEnhance(ctx: Context, readConfig: () => Config, gate: Admiss
   }
   let config: Config
   try {
-    config = readConfig()
+    config = getConfig()
   } catch (error) {
     // resolveConfig fails loud on an invalid section — surface it instead of
     // letting the rejection escape the handler.
@@ -354,9 +392,9 @@ export function registerEnhanceRoute(ctx: Context, readConfig: () => Config): vo
       const dispose = webserver.register({
         kind: 'prefix',
         path: ENHANCE_PREFIX,
-        handler: (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown): Promise<void> => {
           const pathname = new URL(req.url ?? '/', 'http://x').pathname
-          return serveEnhance(ctx, readConfig, gate, pathname, req, res, pathname === ENHANCE_STREAM_ENDPOINT)
+          return serveEnhance(ctx, readConfig, gate, pathname, req, res, pathname === ENHANCE_STREAM_ENDPOINT, peer)
         },
       })
       const disposed = typeof dispose === 'function' ? dispose as () => void : (): void => {}

@@ -6,6 +6,7 @@
  */
 
 import z from '@deepseek-ai/schemastery'
+import { normalizeTrustedHost } from './loopback'
 
 /** Settings namespace of the plugin section. */
 export const PROMPT_ENHANCE_NAMESPACE = 'prompt-enhance'
@@ -87,6 +88,13 @@ export interface Config {
   contextMaxMessages: number
   /** Context window depth: character budget of the assembled history snippet; 0 admits none. */
   contextMaxChars: number
+  /**
+   * Extra `host` or `host:port` authorities admitted by the plugin's fallback
+   * fence on older hosts (`dsh <= 0.2.2`) that lack route-level peer auth.
+   * Empty by default (loopback-only). On `dsh >= 0.2.3`, the host webserver
+   * authenticates requests and passes `peer`, so this list is not needed.
+   */
+  trustedHosts: string[]
 }
 
 /** Field defaults, the source of truth for schema defaults and client mirrors. */
@@ -109,6 +117,7 @@ export const DEFAULT_CONFIG: Config = {
   contextAware: true,
   contextMaxMessages: 8,
   contextMaxChars: 4000,
+  trustedHosts: [],
 }
 
 /**
@@ -151,6 +160,7 @@ export const Config = z.object({
   contextAware: z.boolean().default(DEFAULT_CONFIG.contextAware).description('上下文感知：读取当前会话近期对话，用于消解指代、补全省略与术语约束；无历史或历史不足时自动回退为单条增强，不臆造信息').volatile(),
   contextMaxMessages: z.number().step(1).min(0).max(50).default(DEFAULT_CONFIG.contextMaxMessages).description('上下文窗口（条数）：最多参考最近多少条 user/assistant 轮次；0 表示不参考').volatile(),
   contextMaxChars: z.number().step(1).min(0).max(100000).default(DEFAULT_CONFIG.contextMaxChars).description('上下文窗口（字数）：历史片段的字符预算，从最新一条向前装配；0 表示不参考').volatile(),
+  trustedHosts: z.array(z.string()).default(DEFAULT_CONFIG.trustedHosts).description('仅用于 dsh <= 0.2.2 经反向代理/远程访问时额外放行的 Host 白名单（填裸 host 或 host:port，如 dsh.example.com、192.168.1.10:3080，勿带协议与路径；默认空，仅允许本机回环）。dsh >= 0.2.3 由宿主统一鉴权自动放行，无需填写。安全提示：旧版 dsh 插件路由无独立 token，请确保反向代理层已启用访问鉴权并透传原始 Host').volatile(),
 })
 
 /** Validated reasoning choices; `inherit` means "send no effort field at all". */
@@ -166,6 +176,32 @@ const REASONING_CHOICES: readonly ReasoningEffortChoice[] = ['off', 'low', 'high
  */
 function resolveReasoningEffort(value: unknown): ReasoningEffortChoice {
   return REASONING_CHOICES.find((choice) => choice === value) ?? DEFAULT_CONFIG.reasoningEffort
+}
+
+/**
+ * Validate and normalize `trustedHosts`. Tolerates an absent field (sections
+ * saved before this option existed degrade to `[]`, i.e. loopback-only), but
+ * fails loud on non-array values or malformed entries so typos surface
+ * immediately instead of silently 403ing or broadening trust.
+ */
+function resolveTrustedHosts(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) {
+    throw new Error('prompt-enhance: trustedHosts 必须是字符串数组')
+  }
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'string') {
+      throw new Error('prompt-enhance: trustedHosts 每一项必须是字符串')
+    }
+    const host = normalizeTrustedHost(entry)
+    if (!seen.has(host)) {
+      seen.add(host)
+      normalized.push(host)
+    }
+  }
+  return normalized
 }
 
 /**
@@ -234,6 +270,7 @@ export function resolveConfig(config: Config): Config {
     contextAware: typeof config.contextAware === 'boolean' ? config.contextAware : DEFAULT_CONFIG.contextAware,
     contextMaxMessages: intInRange(config.contextMaxMessages, 'contextMaxMessages', 0, 50),
     contextMaxChars: intInRange(config.contextMaxChars, 'contextMaxChars', 0, 100000),
+    trustedHosts: resolveTrustedHosts(config.trustedHosts),
   }
 }
 

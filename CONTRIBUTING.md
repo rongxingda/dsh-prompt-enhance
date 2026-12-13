@@ -29,7 +29,7 @@ When you're done, switch back to the npm install for daily use:
 
 - **`lib/` is committed** so GitHub installs need no build step. Always run `npm run build` before pushing — CI fails if `lib/` drifts from `src/`.
 - Keep the two convergence invariants intact: client guards and the host route must agree through `src/shared/`; the HTTP route and `/enhance` command must both go through `src/orchestrate.ts`.
-- The host route is loopback-only by design (see the Security Model section of the README). Don't add auth-bypass or network-listening changes without discussion.
+- The host route is loopback-only by default (trusting host-authenticated `peer` admission on `dsh >= 0.2.3` and an explicit opt-in `trustedHosts` list on legacy hosts; see the Security Model section of the README). Don't add auth-bypass or network-listening changes without discussion.
 - New user-visible strings go into **both** dictionaries in `src/client/locales.ts` (zh is the key-set source of truth).
 - Tests: `npx vitest run` — prefer a regression test alongside any bug fix. Component tests use jsdom + React Testing Library with a fake input store; host-route tests use a real `node:http` server with a stubbed `ctx.llm`.
 

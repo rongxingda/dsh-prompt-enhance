@@ -1,13 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { isLoopbackRequest, isTrustedRequest } from '../src/loopback'
 
-const req = (fields: { remoteAddress?: string; host?: string; forwarded?: boolean; origin?: string } = {}) =>
+const req = (fields: {
+  remoteAddress?: string
+  host?: string
+  forwarded?: boolean
+  rfcForwarded?: string
+  origin?: string
+  secFetchSite?: string
+} = {}) =>
   ({
     socket: { remoteAddress: fields.remoteAddress ?? '127.0.0.1' },
     headers: {
       ...(fields.host === undefined ? {} : { host: fields.host }),
       ...(fields.forwarded === true ? { 'x-forwarded-for': '203.0.113.7' } : {}),
+      ...(fields.rfcForwarded === undefined ? {} : { forwarded: fields.rfcForwarded }),
       ...(fields.origin === undefined ? {} : { origin: fields.origin }),
+      ...(fields.secFetchSite === undefined ? {} : { 'sec-fetch-site': fields.secFetchSite }),
     },
   }) as never
 
@@ -96,5 +105,83 @@ describe('isTrustedRequest (DNS-rebinding fence)', () => {
 
   it('still refuses non-loopback sockets regardless of Host', () => {
     expect(isTrustedRequest(req({ remoteAddress: '192.168.1.7', host: 'localhost' }))).toBe(false)
+  })
+
+  it('refuses cross-site Fetch-Metadata headers even on loopback', () => {
+    expect(isTrustedRequest(req({ host: 'localhost:3080', secFetchSite: 'cross-site' }))).toBe(false)
+    expect(isTrustedRequest(req({ host: 'localhost:3080', origin: 'http://localhost:3080', secFetchSite: 'same-origin' }))).toBe(true)
+  })
+})
+
+describe('isTrustedRequest (opt-in trustedHosts allowlist)', () => {
+  it('admits reverse-proxied requests whose Host and Origin match an allowlisted host', () => {
+    const allow = ['dsh.example.com']
+    expect(isTrustedRequest(req({
+      remoteAddress: '127.0.0.1',
+      host: 'dsh.example.com',
+      origin: 'https://dsh.example.com',
+      forwarded: true,
+      secFetchSite: 'same-origin',
+    }), allow)).toBe(true)
+    expect(isTrustedRequest(req({
+      remoteAddress: '172.17.0.2',
+      host: 'dsh.example.com:8443',
+      origin: 'https://dsh.example.com:8443',
+      rfcForwarded: 'for=203.0.113.7;proto=https',
+    }), allow)).toBe(true)
+  })
+
+  it('admits direct LAN requests matching an allowlisted authority', () => {
+    expect(isTrustedRequest(req({
+      remoteAddress: '192.168.1.25',
+      host: '192.168.1.10:3080',
+      origin: 'http://192.168.1.10:3080',
+    }), ['192.168.1.10:3080'])).toBe(true)
+    expect(isTrustedRequest(req({
+      remoteAddress: 'fd00::2',
+      host: '[fd00::1]:8443',
+      origin: 'https://[fd00::1]:8443',
+    }), ['[fd00::1]:8443'])).toBe(true)
+  })
+
+  it('pins explicit port entries and normalizes scheme default ports', () => {
+    expect(isTrustedRequest(req({
+      host: 'dsh.example.com:8443',
+      origin: 'https://dsh.example.com:8443',
+      forwarded: true,
+    }), ['dsh.example.com:8443'])).toBe(true)
+    expect(isTrustedRequest(req({
+      host: 'dsh.example.com:9000',
+      origin: 'https://dsh.example.com:9000',
+      forwarded: true,
+    }), ['dsh.example.com:8443'])).toBe(false)
+    expect(isTrustedRequest(req({
+      host: 'dsh.example.com',
+      origin: 'https://dsh.example.com',
+      forwarded: true,
+    }), ['dsh.example.com:443'])).toBe(true)
+    expect(isTrustedRequest(req({
+      host: 'dsh.example.com',
+      origin: 'http://dsh.example.com',
+      forwarded: true,
+    }), ['dsh.example.com:443'])).toBe(false)
+  })
+
+  it('still refuses unlisted hosts, mismatched/cross-site Origins, missing Host, and malformed authorities', () => {
+    const allow = ['dsh.example.com']
+    expect(isTrustedRequest(req({ host: 'evil.com', origin: 'https://evil.com', forwarded: true }), allow)).toBe(false)
+    expect(isTrustedRequest(req({ host: 'dsh.example.com', origin: 'https://evil.com', forwarded: true }), allow)).toBe(false)
+    expect(isTrustedRequest(req({ host: 'dsh.example.com', origin: 'https://dsh.example.com:9000', forwarded: true }), allow)).toBe(false)
+    expect(isTrustedRequest(req({ host: 'dsh.example.com', origin: 'null', forwarded: true }), allow)).toBe(false)
+    expect(isTrustedRequest(req({ host: 'dsh.example.com', origin: 'file://', forwarded: true }), allow)).toBe(false)
+    expect(isTrustedRequest(req({ host: 'dsh.example.com', origin: 'https://dsh.example.com', secFetchSite: 'cross-site', forwarded: true }), allow)).toBe(false)
+    expect(isTrustedRequest(req({ forwarded: true }), allow)).toBe(false)
+    expect(isTrustedRequest(req({ host: 'user@dsh.example.com', forwarded: true }), allow)).toBe(false)
+    expect(isTrustedRequest(req({ host: 'dsh.example.com/path', forwarded: true }), allow)).toBe(false)
+  })
+
+  it('never allows loopback entries in trustedHosts to bypass the local X-Forwarded-For fence', () => {
+    expect(isTrustedRequest(req({ host: 'localhost:3080', origin: 'http://localhost:3080', forwarded: true }), ['localhost:3080'])).toBe(false)
+    expect(isTrustedRequest(req({ host: 'localhost:3080', forwarded: true }), ['dsh.example.com'])).toBe(false)
   })
 })

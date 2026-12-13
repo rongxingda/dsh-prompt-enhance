@@ -20,7 +20,7 @@ const CONFIG = { ...DEFAULT_CONFIG }
 interface CapturedRoute {
   kind: string
   path: string
-  handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<void>
+  handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, peer?: unknown) => Promise<void>
 }
 
 /** Build a stub llm whose stream is replaced per test. */
@@ -101,15 +101,48 @@ function stubContext(llm: ReturnType<typeof makeLlm>): StubContext {
 }
 
 /** Mount apply() against a stub context and expose the route over real HTTP. */
-function mount(llm: ReturnType<typeof makeLlm>, config = CONFIG): Server {
+function mount(llm: ReturnType<typeof makeLlm>, config = CONFIG, peer?: unknown): Server {
   const { ctx, captured } = stubContext(llm)
   apply(ctx as never, config)
   const route = captured[0]
   if (route === undefined) throw new Error('route was not registered')
   const server = createServer((req, res) => {
-    void route.handler(req, res)
+    void route.handler(req, res, peer)
   })
   return server
+}
+
+/**
+ * Send one raw HTTP request via `node:http` so custom `Host` headers can be
+ * exercised verbatim (`fetch` forbids overriding `Host`).
+ */
+async function rawRequest(
+  server: Server,
+  path: string,
+  headers: Record<string, string>,
+  body: string,
+  method = 'POST',
+): Promise<{ status: number; body: string; contentType: string }> {
+  const http = await import('node:http')
+  const { port } = server.address() as AddressInfo
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      { host: '127.0.0.1', port, method, path, headers },
+      (response) => {
+        const chunks: Buffer[] = []
+        response.on('data', (chunk: Buffer) => chunks.push(chunk))
+        response.on('end', () => {
+          resolve({
+            status: response.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+            contentType: String(response.headers['content-type'] ?? ''),
+          })
+        })
+      },
+    )
+    request.on('error', reject)
+    request.end(body)
+  })
 }
 
 /** One request against the test server. */
@@ -752,5 +785,153 @@ describe('route registration', () => {
     // again instead of believing a route it no longer owns is still live.
     apply(ctx as never, CONFIG)
     expect(captured).toHaveLength(2)
+  })
+})
+
+describe('remote / reverse-proxy admission (host peer + trustedHosts)', () => {
+  const proxyHeaders = {
+    host: 'dsh.example.com',
+    origin: 'https://dsh.example.com',
+    'x-forwarded-for': '203.0.113.7',
+    'sec-fetch-site': 'same-origin',
+    'content-type': 'application/json',
+  }
+
+  it('trusts host-authenticated peer requests (dsh >= 0.2.3) on both JSON and SSE routes without trustedHosts', async () => {
+    const server = mount(
+      makeLlm(() => streamOf(['优化结果'], [{ type: 'finish', reason: { kind: 'stop' } }])),
+      CONFIG,
+      { id: 'owner' },
+    )
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const jsonRes = await rawRequest(server, '/prompt-enhance/enhance', proxyHeaders, JSON.stringify({ text: '写个脚本' }))
+      expect(jsonRes.status).toBe(200)
+      expect(JSON.parse(jsonRes.body)).toMatchObject({ ok: true, value: { text: '优化结果' } })
+
+      const sseRes = await rawRequest(
+        server,
+        '/prompt-enhance/enhance-stream',
+        { ...proxyHeaders, accept: 'text/event-stream' },
+        JSON.stringify({ text: '写个脚本' }),
+      )
+      expect(sseRes.status).toBe(200)
+      expect(sseRes.contentType).toContain('text/event-stream')
+      expect(sseRes.body).toContain('event: done')
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('still enforces enabled, path, method, and content-type guards when peer is present', async () => {
+    const server = mount(
+      makeLlm(() => streamOf(['x'], [{ type: 'finish', reason: { kind: 'stop' } }])),
+      { ...CONFIG, enabled: false },
+      { id: 'owner' },
+    )
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const disabled = await rawRequest(server, '/prompt-enhance/enhance', proxyHeaders, JSON.stringify({ text: '写' }))
+      expect(disabled.status).toBe(403)
+      expect(JSON.parse(disabled.body)).toMatchObject({ ok: false, error: { code: 'rejected' } })
+
+      const notFound = await rawRequest(server, '/prompt-enhance/unknown', proxyHeaders, JSON.stringify({ text: '写' }))
+      expect(notFound.status).toBe(404)
+
+      const wrongMethod = await rawRequest(server, '/prompt-enhance/enhance', proxyHeaders, '', 'GET')
+      expect(wrongMethod.status).toBe(405)
+
+      const wrongType = await rawRequest(
+        server,
+        '/prompt-enhance/enhance',
+        { ...proxyHeaders, 'content-type': 'text/plain' },
+        JSON.stringify({ text: '写' }),
+      )
+      expect(wrongType.status).toBe(415)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('does not treat non-object peer values as host-authenticated', async () => {
+    const server = mount(
+      makeLlm(() => streamOf(['x'], [{ type: 'finish', reason: { kind: 'stop' } }])),
+      CONFIG,
+      null,
+    )
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const res = await rawRequest(server, '/prompt-enhance/enhance', proxyHeaders, JSON.stringify({ text: '写' }))
+      expect(res.status).toBe(403)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('refuses proxied remote requests on legacy hosts when trustedHosts is empty', async () => {
+    const server = mount(makeLlm(() => streamOf(['x'], [{ type: 'finish', reason: { kind: 'stop' } }])))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const res = await rawRequest(server, '/prompt-enhance/enhance', proxyHeaders, JSON.stringify({ text: '写' }))
+      expect(res.status).toBe(403)
+      expect(JSON.parse(res.body)).toMatchObject({ ok: false, error: { message: 'forbidden: loopback-only' } })
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('admits proxied requests matching trustedHosts on legacy hosts and rejects others', async () => {
+    const server = mount(
+      makeLlm(() => streamOf(['代理结果'], [{ type: 'finish', reason: { kind: 'stop' } }])),
+      { ...CONFIG, trustedHosts: ['dsh.example.com'] },
+    )
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const allowed = await rawRequest(server, '/prompt-enhance/enhance', proxyHeaders, JSON.stringify({ text: '写个脚本' }))
+      expect(allowed.status).toBe(200)
+      expect(JSON.parse(allowed.body)).toMatchObject({ ok: true, value: { text: '代理结果' } })
+
+      const allowedSse = await rawRequest(
+        server,
+        '/prompt-enhance/enhance-stream',
+        { ...proxyHeaders, accept: 'text/event-stream' },
+        JSON.stringify({ text: '写个脚本' }),
+      )
+      expect(allowedSse.status).toBe(200)
+      expect(allowedSse.body).toContain('event: done')
+
+      const wrongHost = await rawRequest(
+        server,
+        '/prompt-enhance/enhance',
+        { ...proxyHeaders, host: 'other.example.com', origin: 'https://other.example.com' },
+        JSON.stringify({ text: '写' }),
+      )
+      expect(wrongHost.status).toBe(403)
+      expect(JSON.parse(wrongHost.body)).toMatchObject({ ok: false, error: { message: 'forbidden: untrusted host' } })
+
+      const crossSite = await rawRequest(
+        server,
+        '/prompt-enhance/enhance',
+        { ...proxyHeaders, origin: 'https://evil.com' },
+        JSON.stringify({ text: '写' }),
+      )
+      expect(crossSite.status).toBe(403)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('fails closed with 403 (not 500) for untrusted callers when the config section is invalid', async () => {
+    const server = mount(
+      makeLlm(() => streamOf(['x'], [{ type: 'finish', reason: { kind: 'stop' } }])),
+      { ...CONFIG, provider: 'zhipu' },
+    )
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const res = await rawRequest(server, '/prompt-enhance/enhance', proxyHeaders, JSON.stringify({ text: '写' }))
+      expect(res.status).toBe(403)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 })
