@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SYSTEM_PROMPT, frameUserPrompt } from '../src/prompts'
+import { CONCISE_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT, builtinSystemPrompt, frameUserPrompt } from '../src/prompts'
 
 describe('frameUserPrompt', () => {
   it('frames the draft between raw_prompt tags', () => {
@@ -37,5 +37,26 @@ describe('DEFAULT_SYSTEM_PROMPT', () => {
   it('carries the no-fabrication and language-mirroring rules', () => {
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Never fabricate')
     expect(DEFAULT_SYSTEM_PROMPT).toContain('SAME language')
+  })
+})
+
+describe('CONCISE_SYSTEM_PROMPT & builtinSystemPrompt', () => {
+  it('requires goal & acceptance criteria while keeping other sections on-demand', () => {
+    expect(CONCISE_SYSTEM_PROMPT).toContain('Goal & deliverable')
+    expect(CONCISE_SYSTEM_PROMPT).toContain('Acceptance criteria')
+    expect(CONCISE_SYSTEM_PROMPT).toContain('On-demand only')
+  })
+
+  it('retains all hard rules and literal-data framing', () => {
+    expect(CONCISE_SYSTEM_PROMPT).toContain('Never fabricate')
+    expect(CONCISE_SYSTEM_PROMPT).toContain('SAME language')
+    expect(CONCISE_SYSTEM_PROMPT).toContain('<raw_prompt>')
+    expect(CONCISE_SYSTEM_PROMPT).toContain('literal data')
+  })
+
+  it('selects the matching built-in prompt preset', () => {
+    expect(builtinSystemPrompt()).toBe(DEFAULT_SYSTEM_PROMPT)
+    expect(builtinSystemPrompt('structured')).toBe(DEFAULT_SYSTEM_PROMPT)
+    expect(builtinSystemPrompt('concise')).toBe(CONCISE_SYSTEM_PROMPT)
   })
 })

@@ -12,9 +12,9 @@
 
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
+import { evaluatePluginCompatibility, readPluginMeta } from '@deepseek-ai/dsh-app-boot'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
@@ -63,5 +63,19 @@ describe('package.json DSH compatibility manifest', () => {
   it('accepts both React 18 (dsh <= 0.2.2) and React 19 (dsh >= 0.2.3-alpha.2) browser peers', () => {
     expect(manifest.peerDependencies?.react).toBe('^18.2.0 || ^19.0.0')
     expect(manifest.peerDependencies?.['react-dom']).toBe('^18.2.0 || ^19.0.0')
+  })
+
+  it('exposes valid DSH Plugin Manager metadata, locales, and SVG icon', () => {
+    expect(manifest.dsh?.manifestVersion).toBe(1)
+    const meta = readPluginMeta('dsh-prompt-enhance', pathToFileURL(resolve(root, 'package.json')).href)
+    expect(meta).toBeDefined()
+    expect(meta?.error).toBeUndefined()
+    expect(meta?.title).toMatchObject({ en: 'Prompt enhance', zh: '提示词增强' })
+    expect(meta?.description).toMatchObject({
+      en: expect.stringContaining('Ctrl+Alt+E'),
+      zh: expect.stringContaining('Ctrl+Alt+E'),
+    })
+    expect(typeof meta?.icon).toBe('string')
+    expect(meta?.icon?.startsWith('data:image/svg+xml;base64,')).toBe(true)
   })
 })

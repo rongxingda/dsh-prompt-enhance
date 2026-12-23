@@ -28,11 +28,11 @@ export const name = 'prompt-enhance'
 export const inject = ['llm']
 
 export { Config, DEFAULT_CONFIG, PROMPT_ENHANCE_NAMESPACE, resolveConfig } from './config'
-export type { StrategyMode } from './config'
+export type { PromptStyle, StrategyMode } from './config'
 export { installSettingsSource } from './settings-source'
 export type { LegacySectionHooks, SettingsSource, SettingsSourceOptions } from './settings-source'
 export { PROMPT_ENHANCE_ROW_IDS } from './shared/protocol'
-export { DEFAULT_SYSTEM_PROMPT, frameUserPrompt } from './prompts'
+export { CONCISE_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT, builtinSystemPrompt, frameUserPrompt } from './prompts'
 export { enhanceText, formatEnhanceError, resolveRoute, toEnhanceError } from './enhancer'
 export type { EnhanceCallOptions, LlmStreamFace, RoutePair, UpstreamReason } from './enhancer'
 export { normalizeOutput } from './shared/normalize'

@@ -9,7 +9,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import { effectiveSystemPrompt, type Config } from './config'
-import { DEFAULT_SYSTEM_PROMPT, withContextRules } from './prompts'
+import { builtinSystemPrompt, withContextRules } from './prompts'
 import { buildConversationContext } from './context'
 import { EnhanceFailure, enhanceText, resolveRoute, toEnhanceError, type RoutePair } from './enhancer'
 import type { EnhanceResult } from './shared/protocol'
@@ -245,11 +245,12 @@ export async function runEnhance(ctx: Context, config: Config, options: RunEnhan
     const context = options.context !== undefined
       ? options.context
       : conversationContextOf(ctx, options.sessionId, config, options.text)
+    const basePrompt = builtinSystemPrompt(config.promptStyle)
     const result = await enhanceText(llm, {
       route,
       // The context rules ride along ONLY when there is context to reason
       // about, so a context-free call keeps byte-identical instructions.
-      system: effectiveSystemPrompt(config, context === undefined ? DEFAULT_SYSTEM_PROMPT : withContextRules(DEFAULT_SYSTEM_PROMPT)),
+      system: effectiveSystemPrompt(config, context === undefined ? basePrompt : withContextRules(basePrompt)),
       text: options.text,
       temperature: config.temperature,
       reasoningEffort: config.reasoningEffort,

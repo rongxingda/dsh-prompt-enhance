@@ -92,7 +92,26 @@ describe('enhanceText', () => {
     expect(result.model).toBe('glm-5.3')
     expect(llm.calls[0]?.system).toBe('SYS')
     expect(llm.calls[0]?.temperature).toBe(0.3)
+    expect(llm.calls[0]?.purpose).toBe('prompt-enhance')
     expect(llm.calls[0]?.messages[0]?.content[0]).toMatchObject({ type: 'text' })
+  })
+
+  // Interop regression (#15): auxiliary calls that carry `sessionId` without
+  // `purpose` get intercepted by `llm/stream` hooks (e.g. group-chat relay).
+  it('always stamps purpose: prompt-enhance (with or without sessionId, and on retries)', async () => {
+    const withSession = stubLlm(() => textStream(['ok'], { reason: 'stop' }))
+    await enhanceText(withSession, { ...baseOptions, sessionId: 'room-1' })
+    expect(withSession.calls[0]?.purpose).toBe('prompt-enhance')
+    expect(withSession.calls[0]?.sessionId).toBe('room-1')
+
+    const retried = stubLlm((options) => {
+      if (options.reasoningEffort !== undefined) return refusalStream(options.reasoningEffort)
+      return textStream(['ok'], { reason: 'stop' })
+    })
+    await enhanceText(retried, { ...baseOptions, sessionId: 'room-2' })
+    expect(retried.calls).toHaveLength(2)
+    expect(retried.calls[0]?.purpose).toBe('prompt-enhance')
+    expect(retried.calls[1]?.purpose).toBe('prompt-enhance')
   })
 
   // Cost regression: omitting the field makes the adapter apply the model's own
@@ -286,5 +305,18 @@ describe('formatEnhanceError', () => {
 
   it('keeps a rejected error short without a detail', () => {
     expect(formatEnhanceError({ code: 'rejected' })).toBe('增强请求被拒绝。')
+  })
+
+  it('renders structured errors and upstream reasons in English when requested', () => {
+    expect(formatEnhanceError({ code: 'rejected' }, 'en')).toBe('Enhancement request was rejected.')
+    expect(formatEnhanceError({ code: 'rate-limit', params: { limit: 10, retryAfterSeconds: 7 } }, 'en')).toContain('7s')
+    expect(formatEnhanceError({ code: 'concurrency-limit', params: { max: 2 } }, 'en')).toContain('2')
+    expect(formatEnhanceError({ code: 'cooldown', params: { failures: 3, retryAfterSeconds: 30 } }, 'en')).toContain('30s')
+    expect(formatEnhanceError({ code: 'timeout', params: { seconds: 60 } }, 'en')).toContain('60s')
+    expect(formatEnhanceError({ code: 'unconfigured' }, 'en')).toContain('provider and model')
+    expect(formatEnhanceError({ code: 'upstream', params: { reason: 'auth' } }, 'en')).toContain('API key')
+    expect(formatEnhanceError({ code: 'upstream', params: { reason: 'quota' } }, 'en')).toContain('quota')
+    expect(formatEnhanceError({ code: 'upstream' }, 'en')).toContain('model service returned an error')
+    expect(formatEnhanceError({ code: 'internal', message: 'boom' }, 'en')).toBe('Enhancement failed. Try again; the original input is unchanged.\nboom')
   })
 })

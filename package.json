@@ -1,8 +1,9 @@
 {
   "name": "dsh-prompt-enhance",
   "description": "Prompt enhancement for the dsh web GUI: rewrite the composer draft into a well-structured prompt through the harness LLM service, preview the before/after, then fill back, copy, or undo. Original draft is always preserved.",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "type": "module",
+  "icon": "./icon.svg",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
     "dsh": ">=0.1.1-rc.2 <0.4.0-0"
@@ -17,9 +18,12 @@
       "types": "./src/client/index.tsx",
       "default": "./lib/client.js"
     },
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "dsh": {
+    "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
@@ -73,6 +77,8 @@
     "lib/**/*.js.map",
     "src",
     "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
     "docs",
     "README.md",
     "README.zh-CN.md"

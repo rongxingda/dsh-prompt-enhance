@@ -11,6 +11,9 @@ import { normalizeTrustedHost } from './loopback'
 /** Settings namespace of the plugin section. */
 export const PROMPT_ENHANCE_NAMESPACE = 'prompt-enhance'
 
+/** Built-in rewrite prompt style preset. */
+export type PromptStyle = 'structured' | 'concise'
+
 /** How a non-empty `systemPrompt` combines with the built-in strategy. */
 export type StrategyMode = 'replace-default' | 'extend-default'
 
@@ -55,6 +58,8 @@ export interface Config {
   maxInputChars: number
   /** End-to-end deadline of one enhancement call. */
   timeoutMs: number
+  /** Built-in prompt preset used when `systemPrompt` is empty (or in extend mode). */
+  promptStyle: PromptStyle
   /** System prompt; default is the built-in enhancement strategy. */
   systemPrompt: string
   /**
@@ -108,6 +113,7 @@ export const DEFAULT_CONFIG: Config = {
   maxOutputTokens: 8192,
   maxInputChars: 12000,
   timeoutMs: 60000,
+  promptStyle: 'structured',
   systemPrompt: '',
   strategyMode: 'replace-default',
   shortcut: 'ctrl+alt+e',
@@ -151,6 +157,7 @@ export const Config = z.object({
   maxOutputTokens: z.number().step(1).min(256).max(32768).default(DEFAULT_CONFIG.maxOutputTokens).description('单次增强的输出 token 上限').volatile(),
   maxInputChars: z.number().step(1).min(200).max(200000).default(DEFAULT_CONFIG.maxInputChars).description('输入字数上限；超限拒绝而不截断，避免改变原意').volatile(),
   timeoutMs: z.number().step(1).min(5000).max(600000).default(DEFAULT_CONFIG.timeoutMs).description('单次增强的超时（毫秒）').volatile(),
+  promptStyle: z.union(['structured', 'concise']).default(DEFAULT_CONFIG.promptStyle).description('内置改写风格：structured（默认，六段结构化模板）或 concise（精简高密度：目标与验收标准必写，其余按需，减少角色/步骤套话）').volatile(),
   systemPrompt: z.string().role('textarea').default(DEFAULT_CONFIG.systemPrompt).description('系统提示词；留空使用内置增强策略').volatile(),
   strategyMode: z.union(['replace-default', 'extend-default']).default(DEFAULT_CONFIG.strategyMode).description('自定义系统提示词的组合方式：整体替换内置策略（默认；内置策略的不编造、只输出正文等硬性约束不会自动保留），或把自定义文本追加在内置策略之后（硬性约束继续生效）').volatile(),
   shortcut: z.string().default(DEFAULT_CONFIG.shortcut).description('触发快捷键（如 ctrl+alt+e；须包含 ctrl/alt/meta 中至少一个修饰键，shift 仅可作附加，纯字母/数字或 shift+字母会被忽略；留空禁用）').volatile(),
@@ -206,18 +213,22 @@ function resolveTrustedHosts(value: unknown): string[] {
 
 /**
  * Validate and detach one resolved config. Unknown keys (leftovers from older
- * versions) are stripped — only the schema-known fields survive. The loader
- * fills schema defaults before apply; this re-checks the invariants the
- * schema cannot express (provider/model pairing, non-empty route strings) so
- * a bad stored section fails loud at the boundary instead of inside a model
- * call.
- * @param config - untrusted resolved section.
+ * versions) are stripped — only the schema-known fields survive.
+ *
+ * Absent fields (`undefined`) fall back to `DEFAULT_CONFIG` — live reads from
+ * `SettingsForms.describe()` return the raw section without filling schema
+ * defaults, so a partial `cordis.patch.yml` (hand-edited or caught mid-write)
+ * must not knock the plugin offline until restart. Present-but-invalid values
+ * still throw loud at the boundary (invalid types, out-of-range numbers,
+ * half-filled provider/model pairs, malformed `trustedHosts`).
+ * @param config - untrusted resolved section (may be sparse).
  * @returns the validated config, unknown keys removed.
  * @throws Error describing the first violated invariant.
  */
-export function resolveConfig(config: Config): Config {
+export function resolveConfig(config: Partial<Config>): Config {
   if (config === null || typeof config !== 'object') throw new Error('prompt-enhance: configuration is required')
-  if (typeof config.enabled !== 'boolean') throw new Error('prompt-enhance: enabled 必须是布尔值')
+  const enabled = config.enabled === undefined ? DEFAULT_CONFIG.enabled : config.enabled
+  if (typeof enabled !== 'boolean') throw new Error('prompt-enhance: enabled 必须是布尔值')
   const hasProvider = config.provider !== undefined && config.provider !== ''
   const hasModel = config.model !== undefined && config.model !== ''
   if (hasProvider !== hasModel) {
@@ -228,7 +239,7 @@ export function resolveConfig(config: Config): Config {
   if ((hasProvider && provider === '') || (hasModel && model === '')) {
     throw new Error('prompt-enhance: provider/model 覆盖必须是非空字符串')
   }
-  const temperature = config.temperature
+  const temperature = config.temperature === undefined ? DEFAULT_CONFIG.temperature : config.temperature
   if (typeof temperature !== 'number' || !Number.isFinite(temperature) || temperature < 0 || temperature > 1) {
     throw new Error('prompt-enhance: temperature 必须是 0–1 之间的有限数字')
   }
@@ -240,14 +251,15 @@ export function resolveConfig(config: Config): Config {
     const trimmed = value.trim()
     return trimmed === '' ? undefined : trimmed
   }
-  const intInRange = (value: unknown, name: string, min: number, max: number): number => {
+  const intInRange = (value: unknown, name: string, min: number, max: number, fallback: number): number => {
+    if (value === undefined) return fallback
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
       throw new Error(`prompt-enhance: ${name} 必须是 ${min}–${max} 之间的整数`)
     }
     return value
   }
   return {
-    enabled: config.enabled,
+    enabled,
     provider: pairOrUndefined(provider),
     model: pairOrUndefined(model),
     temperature,
@@ -255,21 +267,24 @@ export function resolveConfig(config: Config): Config {
     // shipped default; an unrecognized hand-edited value degrades the same way
     // rather than reaching the model call as a rejected effort id.
     reasoningEffort: resolveReasoningEffort(config.reasoningEffort),
-    maxOutputTokens: intInRange(config.maxOutputTokens, 'maxOutputTokens', 256, 32768),
-    maxInputChars: intInRange(config.maxInputChars, 'maxInputChars', 200, 200000),
-    timeoutMs: intInRange(config.timeoutMs, 'timeoutMs', 5000, 600000),
-    systemPrompt: typeof config.systemPrompt === 'string' ? config.systemPrompt : '',
+    maxOutputTokens: intInRange(config.maxOutputTokens, 'maxOutputTokens', 256, 32768, DEFAULT_CONFIG.maxOutputTokens),
+    maxInputChars: intInRange(config.maxInputChars, 'maxInputChars', 200, 200000, DEFAULT_CONFIG.maxInputChars),
+    timeoutMs: intInRange(config.timeoutMs, 'timeoutMs', 5000, 600000, DEFAULT_CONFIG.timeoutMs),
+    promptStyle: config.promptStyle === 'concise' ? 'concise' : DEFAULT_CONFIG.promptStyle,
+    systemPrompt: typeof config.systemPrompt === 'string' ? config.systemPrompt : DEFAULT_CONFIG.systemPrompt,
     // Tolerate absent or hand-edited values: anything but the extend literal
     // means replace, so stored sections from earlier versions keep exactly
     // the behavior they were saved under.
     strategyMode: config.strategyMode === 'extend-default' ? 'extend-default' : 'replace-default',
-    shortcut: typeof config.shortcut === 'string' ? config.shortcut : '',
-    maxConcurrent: intInRange(config.maxConcurrent, 'maxConcurrent', 1, 16),
-    rateLimitPerMinute: intInRange(config.rateLimitPerMinute, 'rateLimitPerMinute', 1, 600),
+    shortcut: config.shortcut === undefined
+      ? DEFAULT_CONFIG.shortcut
+      : (typeof config.shortcut === 'string' ? config.shortcut : ''),
+    maxConcurrent: intInRange(config.maxConcurrent, 'maxConcurrent', 1, 16, DEFAULT_CONFIG.maxConcurrent),
+    rateLimitPerMinute: intInRange(config.rateLimitPerMinute, 'rateLimitPerMinute', 1, 600, DEFAULT_CONFIG.rateLimitPerMinute),
     streaming: typeof config.streaming === 'boolean' ? config.streaming : DEFAULT_CONFIG.streaming,
     contextAware: typeof config.contextAware === 'boolean' ? config.contextAware : DEFAULT_CONFIG.contextAware,
-    contextMaxMessages: intInRange(config.contextMaxMessages, 'contextMaxMessages', 0, 50),
-    contextMaxChars: intInRange(config.contextMaxChars, 'contextMaxChars', 0, 100000),
+    contextMaxMessages: intInRange(config.contextMaxMessages, 'contextMaxMessages', 0, 50, DEFAULT_CONFIG.contextMaxMessages),
+    contextMaxChars: intInRange(config.contextMaxChars, 'contextMaxChars', 0, 100000, DEFAULT_CONFIG.contextMaxChars),
     trustedHosts: resolveTrustedHosts(config.trustedHosts),
   }
 }

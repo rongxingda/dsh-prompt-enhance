@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { DEFAULT_CONFIG } from '../src/config'
-import { defaultRouteOf, sessionRouteOf } from '../src/orchestrate'
+import { CONCISE_SYSTEM_PROMPT, CONTEXT_SYSTEM_ADDITION } from '../src/prompts'
+import { defaultRouteOf, runEnhance, sessionRouteOf } from '../src/orchestrate'
 
 /**
  * Minimal cordis stand-in. Cordis services are injected as CONTEXT PROPERTIES
@@ -125,5 +127,38 @@ describe('route resolution helpers', () => {
   it('keeps the defaults constant in sync', () => {
     expect(DEFAULT_CONFIG.maxConcurrent).toBe(2)
     expect(DEFAULT_CONFIG.rateLimitPerMinute).toBe(10)
+  })
+})
+
+describe('runEnhance promptStyle wiring', () => {
+  function recordingLlm(calls: GenerateOptions[]) {
+    return {
+      stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        calls.push(options)
+        return (async function* (): AsyncGenerator<StreamChunk> {
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'ok' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'ok' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      },
+    }
+  }
+
+  it('passes CONCISE_SYSTEM_PROMPT and combines with context rules and extend-default', async () => {
+    const calls: GenerateOptions[] = []
+    const ctx = fakeCtx({ llm: recordingLlm(calls) })
+    await runEnhance(ctx, { ...DEFAULT_CONFIG, promptStyle: 'concise', provider: 'p', model: 'm' }, { text: 'fix bug' })
+    expect(calls[0]?.system).toBe(CONCISE_SYSTEM_PROMPT)
+    expect(calls[0]?.purpose).toBe('prompt-enhance')
+
+    await runEnhance(
+      ctx,
+      { ...DEFAULT_CONFIG, promptStyle: 'concise', strategyMode: 'extend-default', systemPrompt: 'Keep bullet points.', provider: 'p', model: 'm' },
+      { text: 'fix bug', context: '<conversation_context>\n[user] prev\n</conversation_context>' },
+    )
+    expect(calls[1]?.system).toContain(CONCISE_SYSTEM_PROMPT)
+    expect(calls[1]?.system).toContain(CONTEXT_SYSTEM_ADDITION)
+    expect(calls[1]?.system).toContain('Keep bullet points.')
   })
 })

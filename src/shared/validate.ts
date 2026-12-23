@@ -90,13 +90,30 @@ export function checkInputText(text: string, maxChars: number): InputCheck {
   return { ok: true }
 }
 
+/** Language selector for host-side validation / error messages. */
+export type HostLocale = 'zh' | 'en'
+
+/**
+ * Render one verdict as a displayable host-side message.
+ * @param check - the structured verdict.
+ * @param locale - output language; defaults to `'zh'`.
+ * @returns the message; empty string for a passing check.
+ */
+export function formatInputCheck(check: InputCheck, locale: HostLocale = 'zh'): string {
+  if (check.ok) return ''
+  if (locale === 'en') {
+    if (check.code === 'empty') return 'Draft is empty. Enter the prompt you want to enhance first.'
+    return `Input is ${check.count} characters, exceeding the ${check.max}-character limit (counted in Unicode code points, not tokens). Input is not auto-truncated to avoid changing your intent; shorten it and try again.`
+  }
+  if (check.code === 'empty') return '输入框为空，请先输入要增强的提示词。'
+  return `内容共 ${check.count} 个字符，超过 ${check.max} 个字符上限（按 Unicode 字符数统计，不是 token 数）。为避免改变原意不会自动截断，请精简后再试。`
+}
+
 /**
  * Render one verdict as the displayable Chinese message (host-side copy).
  * @param check - the structured verdict.
  * @returns the message; empty string for a passing check.
  */
 export function formatInputCheckZh(check: InputCheck): string {
-  if (check.ok) return ''
-  if (check.code === 'empty') return '输入框为空，请先输入要增强的提示词。'
-  return `内容共 ${check.count} 个字符，超过 ${check.max} 个字符上限（按 Unicode 字符数统计，不是 token 数）。为避免改变原意不会自动截断，请精简后再试。`
+  return formatInputCheck(check, 'zh')
 }

@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [npm](https://www.npmjs.com/package/dsh-prompt-enhance); releases from **0.2.3** onward also have a [GitHub Release](https://github.com/rongxingda/dsh-prompt-enhance/releases) page with notes (0.2.0–0.2.2 are tagged but have no Release page — see this file for their notes).
 
+## 0.3.9 (2026-12-23)
+
+Fixes both runtime issues reported in `#15`, adds the concise built-in prompt preset inspired by `#12`, localizes `/enhance`, publishes DSH Plugin Manager metadata (`locale/*.json` + `icon.svg`), and upgrades CI workflows to Node 24-native actions.
+
+- **Declares `purpose: 'prompt-enhance'` on every `ctx.llm.stream` call (`#15`).** Extended `declare module '@deepseek-ai/dsh-llm'` with `LlmRequestPurposeMap` and stamped `purpose: 'prompt-enhance'` on both initial calls and `UNSUPPORTED_REASONING_EFFORT` retries. Auxiliary calls carrying `sessionId` are no longer misclassified as normal chat turns by `llm/stream` hooks such as group-chat relays (which previously returned empty `stop` frames in ~0.1 s).
+- **Sparse config sections degrade to `DEFAULT_CONFIG` instead of throwing `500` (`#15`).** Because `SettingsForms.describe()` returns raw `row.value` without filling schema defaults, a partial `cordis.patch.yml` (hand-edited or caught mid-write) used to throw on `enabled` and take the plugin offline until restart. `resolveConfig` now treats absent (`undefined`) fields as `DEFAULT_CONFIG` across all fields, while still rejecting present-but-invalid types, out-of-range numbers, half-filled `provider`/`model` pairs, and malformed `trustedHosts`.
+- **Adds `promptStyle: 'structured' | 'concise'` (19th volatile field).** `structured` keeps `DEFAULT_SYSTEM_PROMPT` byte-identical; `concise` (`CONCISE_SYSTEM_PROMPT`) keeps goal & deliverable and acceptance criteria explicit while adding role, context, steps, output format, and boundaries only when needed — retaining every hard rule and `<raw_prompt>` framing.
+- **Bilingual `/enhance` slash command & host formatters.** Added `formatInputCheck(check, locale)` and an optional `locale` argument on `formatEnhanceError(error, locale)` (default `'zh'`). `/enhance` now auto-selects Chinese or English feedback from its argument text and shows bilingual discovery copy and empty-argument usage hints.
+- **DSH Plugin Manager metadata & icon.** Added `dsh.manifestVersion: 1`, `locale/en.json`, `locale/zh.json`, and a self-contained `36×36` `icon.svg` (exported via `./locale/*.json` and `./icon` and included in `files`), verified directly against `readPluginMeta` from `@deepseek-ai/dsh-app-boot`.
+- **CI workflows on Node 24-native actions.** Upgraded `actions/checkout` and `actions/setup-node` from `@v4` to `@v7` in both `ci.yml` and `publish.yml` to eliminate Node 20 deprecation annotations.
+- **Verification.** Suite: **25 files / 292 cases green**; `typecheck` clean; `lib/` rebuilt with **19 of 19 fields carrying `volatile: true`**.
+
 ## 0.3.8 (2026-12-23)
 
 Adapts the package manifest, client type imports, and build/test toolchain to the `dsh 0.3.x` line (`0.3.0-rc.4` / `0.3.0-rc.5`) and its React 19 client runtime while preserving backward compatibility across `0.1.x` and `0.2.x` (resolves `#13`, supersedes `#14`).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkInputText, countText, formatInputCheckZh } from '../src/shared/validate'
+import { checkInputText, countText, formatInputCheck, formatInputCheckZh } from '../src/shared/validate'
 
 describe('countText', () => {
   it('counts Unicode code points, not UTF-16 code units', () => {
@@ -56,5 +56,16 @@ describe('formatInputCheckZh', () => {
 
   it('renders nothing for a passing check', () => {
     expect(formatInputCheckZh({ ok: true })).toBe('')
+  })
+})
+
+describe('formatInputCheck (en)', () => {
+  it('renders empty and too-long verdicts in English', () => {
+    expect(formatInputCheck({ ok: true }, 'en')).toBe('')
+    expect(formatInputCheck({ ok: false, code: 'empty' }, 'en')).toContain('Draft is empty')
+    const message = formatInputCheck({ ok: false, code: 'too-long', count: 12345, max: 12000 }, 'en')
+    expect(message).toContain('12345')
+    expect(message).toContain('12000')
+    expect(message).toContain('not auto-truncated')
   })
 })

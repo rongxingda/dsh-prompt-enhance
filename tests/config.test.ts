@@ -102,7 +102,7 @@ describe('resolveConfig', () => {
     expect(Object.keys(resolved).sort()).toEqual([
       'contextAware', 'contextMaxChars', 'contextMaxMessages', 'enabled',
       'maxConcurrent', 'maxInputChars', 'maxOutputTokens', 'model',
-      'provider', 'rateLimitPerMinute', 'reasoningEffort',
+      'promptStyle', 'provider', 'rateLimitPerMinute', 'reasoningEffort',
       'shortcut', 'strategyMode', 'streaming', 'systemPrompt', 'temperature', 'timeoutMs',
       'trustedHosts',
     ])
@@ -153,6 +153,30 @@ describe('resolveConfig', () => {
     delete missing.reasoningEffort
     expect(resolveConfig(missing as typeof DEFAULT_CONFIG).reasoningEffort).toBe('off')
     expect(resolveConfig({ ...DEFAULT_CONFIG, reasoningEffort: 'turbo' as never }).reasoningEffort).toBe('off')
+  })
+
+  it('degrades absent fields in sparse sections to DEFAULT_CONFIG instead of throwing', () => {
+    // Regression (#15): SettingsForms.describe() serves the raw section without
+    // filling schema defaults, so a partial patch (e.g. only reasoningEffort and
+    // maxOutputTokens) must keep working instead of throwing 500 on `enabled`.
+    expect(resolveConfig({})).toEqual({
+      ...DEFAULT_CONFIG,
+      provider: undefined,
+      model: undefined,
+    })
+    const sparse = resolveConfig({ reasoningEffort: 'low', maxOutputTokens: 4096 })
+    expect(sparse.enabled).toBe(true)
+    expect(sparse.reasoningEffort).toBe('low')
+    expect(sparse.maxOutputTokens).toBe(4096)
+    expect(sparse.temperature).toBe(DEFAULT_CONFIG.temperature)
+    expect(sparse.shortcut).toBe(DEFAULT_CONFIG.shortcut)
+    expect(sparse.promptStyle).toBe('structured')
+  })
+
+  it('defaults promptStyle to structured, keeps concise, and degrades unknown values', () => {
+    expect(DEFAULT_CONFIG.promptStyle).toBe('structured')
+    expect(resolveConfig({ promptStyle: 'concise' }).promptStyle).toBe('concise')
+    expect(resolveConfig({ promptStyle: 'verbose' as never }).promptStyle).toBe('structured')
   })
 
   it('defaults trustedHosts to an empty list and tolerates older sections without it', () => {

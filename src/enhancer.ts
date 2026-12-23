@@ -27,6 +27,15 @@ declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'prompt-enhance': { kind: 'prompt-enhance' }
   }
+  /**
+   * Mark every rewrite call as auxiliary traffic so plugins hooking
+   * `llm/stream` (for example group-chat relay hooks that inspect
+   * `sessionId !== undefined && purpose === undefined`) let it pass straight
+   * through to the model.
+   */
+  interface LlmRequestPurposeMap {
+    'prompt-enhance': true
+  }
 }
 
 /** Structural LLM face so tests stub the stream without a Cordis runtime. */
@@ -155,6 +164,7 @@ export async function enhanceText(llm: LlmStreamFace, options: EnhanceCallOption
       const generate: GenerateOptions = {
         provider: options.route.provider,
         model: options.route.model,
+        purpose: 'prompt-enhance',
         system: options.system,
         messages,
         temperature: options.temperature,
@@ -356,24 +366,51 @@ const REASON_HINTS: Record<UpstreamReason, string> = {
   'max-tokens': '重写结果达到输出上限（maxOutputTokens），请在设置中调大上限或精简原文后重试。',
 }
 
+/** Host-side en rendering of one wire error, used by the /enhance command plane. */
+const REASON_HINTS_EN: Record<UpstreamReason, string> = {
+  auth: 'Authentication failed: check the API key configured for this provider.',
+  'invalid-credential': 'Authentication failed: the stored API key is invalid. Update it and try again.',
+  'rate-limit': 'The model service is rate-limiting requests. Try again shortly.',
+  quota: 'Insufficient model quota or balance. Check your account.',
+  empty: 'The model returned an empty response. Try again.',
+  'context-window': 'Input exceeded the model context window. Shorten the draft or switch models.',
+  'tool-call': 'The model requested a tool call, but prompt enhancement needs plain text. Switch models and try again.',
+  'max-tokens': 'The rewrite hit the output limit (maxOutputTokens). Raise it in settings or shorten the draft.',
+}
+
 /**
- * Render one wire error into displayable Chinese text for host-side surfaces
+ * Render one wire error into displayable text for host-side surfaces
  * (the /enhance command plane has no browser locale dictionary). The primary
  * line comes from `code`/`params`; a `message` detail (provider raw message,
  * config error) is appended beneath it when present.
+ * @param error - structured wire error.
+ * @param locale - output language; defaults to `'zh'` for backwards compatibility.
  */
-export function formatEnhanceError(error: EnhanceError): string {
+export function formatEnhanceError(error: EnhanceError, locale: 'zh' | 'en' = 'zh'): string {
   const params = error.params ?? {}
   let text: string
-  switch (error.code) {
-    case 'rejected': text = '增强请求被拒绝。'; break
-    case 'rate-limit': text = `请求过于频繁：每分钟最多 ${params.limit ?? '?'} 次增强，请 ${params.retryAfterSeconds ?? '稍候'} 秒后再试。`; break
-    case 'concurrency-limit': text = `已有 ${params.max ?? '?'} 个增强在进行中，请等待其中一个完成后再试。`; break
-    case 'cooldown': text = `连续 ${params.failures ?? '?'} 次增强失败，已暂停调用以避免持续冲击模型服务；请 ${params.retryAfterSeconds ?? '?'} 秒后重试，或先检查插件设置中的模型配置。`; break
-    case 'timeout': text = `增强超时（${params.seconds ?? '?'} 秒），可重试；原输入未改动。`; break
-    case 'unconfigured': text = '尚未确定增强用的模型：请在插件设置中成对填写 provider/model，或先在当前会话发送一条消息（将跟随会话模型）。'; break
-    case 'upstream': text = typeof params.reason === 'string' ? (REASON_HINTS[params.reason as UpstreamReason] ?? '模型服务返回错误，请重试；原输入未改动。') : '模型服务返回错误，请重试；原输入未改动。'; break
-    default: text = '增强失败，请重试；原输入未改动。'
+  if (locale === 'en') {
+    switch (error.code) {
+      case 'rejected': text = 'Enhancement request was rejected.'; break
+      case 'rate-limit': text = `Too many requests: at most ${params.limit ?? '?'} enhancements per minute. Try again in ${params.retryAfterSeconds ?? 'a few'}s.`; break
+      case 'concurrency-limit': text = `${params.max ?? '?'} enhancements are already running. Wait for one to finish and try again.`; break
+      case 'cooldown': text = `Paused after ${params.failures ?? '?'} consecutive failures to avoid hammering the model service. Retry in ${params.retryAfterSeconds ?? '?'}s, or check your model settings.`; break
+      case 'timeout': text = `Enhancement timed out (${params.seconds ?? '?'}s). You can retry; the original input is unchanged.`; break
+      case 'unconfigured': text = 'No model route resolved: set both provider and model in plugin settings, or send a message in this session first.'; break
+      case 'upstream': text = typeof params.reason === 'string' ? (REASON_HINTS_EN[params.reason as UpstreamReason] ?? 'The model service returned an error. Try again; the original input is unchanged.') : 'The model service returned an error. Try again; the original input is unchanged.'; break
+      default: text = 'Enhancement failed. Try again; the original input is unchanged.'
+    }
+  } else {
+    switch (error.code) {
+      case 'rejected': text = '增强请求被拒绝。'; break
+      case 'rate-limit': text = `请求过于频繁：每分钟最多 ${params.limit ?? '?'} 次增强，请 ${params.retryAfterSeconds ?? '稍候'} 秒后再试。`; break
+      case 'concurrency-limit': text = `已有 ${params.max ?? '?'} 个增强在进行中，请等待其中一个完成后再试。`; break
+      case 'cooldown': text = `连续 ${params.failures ?? '?'} 次增强失败，已暂停调用以避免持续冲击模型服务；请 ${params.retryAfterSeconds ?? '?'} 秒后重试，或先检查插件设置中的模型配置。`; break
+      case 'timeout': text = `增强超时（${params.seconds ?? '?'} 秒），可重试；原输入未改动。`; break
+      case 'unconfigured': text = '尚未确定增强用的模型：请在插件设置中成对填写 provider/model，或先在当前会话发送一条消息（将跟随会话模型）。'; break
+      case 'upstream': text = typeof params.reason === 'string' ? (REASON_HINTS[params.reason as UpstreamReason] ?? '模型服务返回错误，请重试；原输入未改动。') : '模型服务返回错误，请重试；原输入未改动。'; break
+      default: text = '增强失败，请重试；原输入未改动。'
+    }
   }
   const detail = error.message
   if (detail !== undefined && detail !== '') return `${text}\n${detail}`

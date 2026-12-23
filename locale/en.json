@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Prompt enhance",
+    "description": "Rewrite composer drafts into structured, ready-to-use prompts through the harness LLM service with side-by-side preview, one-click apply, copy, and undo. Trigger from the composer button, Ctrl+Alt+E, or /enhance."
+  }
+}

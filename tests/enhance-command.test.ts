@@ -67,26 +67,34 @@ describe('/enhance slash command', () => {
     expect(definition.recordInput).toBe(false)
   })
 
-  it('rejects an empty argument with a usage hint', async () => {
+  it('rejects an empty argument with a bilingual usage hint', async () => {
     const definition = captureDefinition()
     const result = await definition.handler(invocation('   '))
     expect(result.kind).toBe('error')
     expect((result as { text: string }).text).toContain('/enhance')
+    expect((result as { text: string }).text).toContain('Usage:')
     expect(runEnhance).not.toHaveBeenCalled()
   })
 
-  it('rejects when the plugin is disabled', async () => {
+  it('rejects when the plugin is disabled (localized to input language)', async () => {
     const definition = captureDefinition(() => ({ ...DEFAULT_CONFIG, enabled: false }))
-    const result = await definition.handler(invocation('hello'))
-    expect(result.kind).toBe('error')
-    expect((result as { text: string }).text).toContain('关闭')
+    const zhResult = await definition.handler(invocation('你好'))
+    expect(zhResult.kind).toBe('error')
+    expect((zhResult as { text: string }).text).toContain('关闭')
+    const enResult = await definition.handler(invocation('hello'))
+    expect(enResult.kind).toBe('error')
+    expect((enResult as { text: string }).text).toContain('disabled')
     expect(runEnhance).not.toHaveBeenCalled()
   })
 
-  it('rejects over-length input without calling the LLM', async () => {
+  it('rejects over-length input without calling the LLM (localized)', async () => {
     const definition = captureDefinition(() => ({ ...DEFAULT_CONFIG, maxInputChars: 10 }))
-    const result = await definition.handler(invocation('x'.repeat(20)))
-    expect(result.kind).toBe('error')
+    const enResult = await definition.handler(invocation('x'.repeat(20)))
+    expect(enResult.kind).toBe('error')
+    expect((enResult as { text: string }).text).toContain('exceeding the 10-character limit')
+    const zhResult = await definition.handler(invocation('字'.repeat(20)))
+    expect(zhResult.kind).toBe('error')
+    expect((zhResult as { text: string }).text).toContain('超过 10 个字符上限')
     expect(runEnhance).not.toHaveBeenCalled()
   })
 
@@ -107,11 +115,14 @@ describe('/enhance slash command', () => {
     expect(call[2].signal).toBeInstanceOf(AbortSignal)
   })
 
-  it('maps a thrown failure through the error formatter', async () => {
+  it('maps a thrown failure through the error formatter in the detected locale', async () => {
     vi.mocked(runEnhance).mockRejectedValue(new Error('boom'))
     const definition = captureDefinition()
-    const result = await definition.handler(invocation('hello'))
-    expect(result.kind).toBe('error')
-    expect((result as { text: string }).text).toContain('增强失败')
+    const zhResult = await definition.handler(invocation('你好'))
+    expect(zhResult.kind).toBe('error')
+    expect((zhResult as { text: string }).text).toContain('增强失败')
+    const enResult = await definition.handler(invocation('hello'))
+    expect(enResult.kind).toBe('error')
+    expect((enResult as { text: string }).text).toContain('Enhancement failed')
   })
 })
