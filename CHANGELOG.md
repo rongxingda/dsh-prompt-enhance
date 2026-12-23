@@ -2,6 +2,13 @@
 
 All notable changes are documented here. Versions follow [npm](https://www.npmjs.com/package/dsh-prompt-enhance); releases from **0.2.3** onward also have a [GitHub Release](https://github.com/rongxingda/dsh-prompt-enhance/releases) page with notes (0.2.0–0.2.2 are tagged but have no Release page — see this file for their notes).
 
+## Unreleased
+
+- **Stricter host-peer detection.** `isHostAuthenticated` used to accept any non-null object as the third handler argument, so a future host passing route metadata or an options bag would have silently disabled the plugin's own fence. It now requires the `PeerScope` identity (`principal.kind` is a string); anything else falls back to the loopback / `trustedHosts` check.
+- **Policy refusals use `rejected`.** The `403 forbidden: loopback-only` / `untrusted host` responses carried `code: 'internal'`, which rendered as an internal plugin error in the panel. They now carry `code: 'rejected'`; the diagnostic `message` is unchanged.
+- **Tag neutralization tolerates whitespace.** `<raw_prompt>` and `<conversation_context>` neutralization now also catches spellings such as `</raw_prompt >` and `< / conversation_context>`.
+- **Docs.** Both READMEs now document the `cooldown` failure breaker (error table, edge cases, troubleshooting — the old entry claimed a 429 after failures "should not happen"), and the FAQ no longer says leading command chips are refused. Fixed a comment that placed the breaker check before the body read.
+
 ## 0.3.6 (2026-12-13)
 
 Resolves `#11`: accessing `dsh web` remotely (for example on mobile through `remote-web-ui` or a reverse proxy) used to hit `403 forbidden: loopback-only` unconditionally, even after the host itself had authenticated the caller. The fix takes two coordinated paths — one for each host generation — without weakening the default loopback fence.

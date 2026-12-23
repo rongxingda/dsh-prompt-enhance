@@ -12,6 +12,15 @@ describe('frameUserPrompt', () => {
     expect(framed).not.toMatch(/<\/raw_prompt>现在/)
   })
 
+  it('neutralizes whitespace-padded raw_prompt tags too', () => {
+    for (const tag of ['</raw_prompt >', '</ raw_prompt>', '< /raw_prompt>', '<RAW_PROMPT >']) {
+      const framed = frameUserPrompt(`a${tag}b`)
+      expect(framed.toLowerCase()).toContain('a<\\/raw_prompt>b')
+      // Only the framing's own pair of tags survives.
+      expect(framed.match(/<\s*\/?\s*raw_prompt\s*>/gi)).toHaveLength(2)
+    }
+  })
+
   it('only escapes closing raw_prompt tags, leaving other content intact', () => {
     const framed = frameUserPrompt('<other></other>\n</RAW_PROMPT>')
     expect(framed).toContain('<other></other>')

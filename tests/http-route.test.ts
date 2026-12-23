@@ -801,7 +801,7 @@ describe('remote / reverse-proxy admission (host peer + trustedHosts)', () => {
     const server = mount(
       makeLlm(() => streamOf(['优化结果'], [{ type: 'finish', reason: { kind: 'stop' } }])),
       CONFIG,
-      { id: 'owner' },
+      { id: 'owner', principal: { kind: 'owner' } },
     )
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     try {
@@ -827,7 +827,7 @@ describe('remote / reverse-proxy admission (host peer + trustedHosts)', () => {
     const server = mount(
       makeLlm(() => streamOf(['x'], [{ type: 'finish', reason: { kind: 'stop' } }])),
       { ...CONFIG, enabled: false },
-      { id: 'owner' },
+      { id: 'owner', principal: { kind: 'owner' } },
     )
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     try {
@@ -850,6 +850,24 @@ describe('remote / reverse-proxy admission (host peer + trustedHosts)', () => {
       expect(wrongType.status).toBe(415)
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('does not treat an object without a PeerScope principal as host-authenticated', async () => {
+    for (const peer of [{ id: 'owner' }, { principal: null }, { principal: { kind: 1 } }, { route: '/x' }]) {
+      const server = mount(
+        makeLlm(() => streamOf(['x'], [{ type: 'finish', reason: { kind: 'stop' } }])),
+        CONFIG,
+        peer,
+      )
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      try {
+        const res = await rawRequest(server, '/prompt-enhance/enhance', proxyHeaders, JSON.stringify({ text: '写' }))
+        expect(res.status).toBe(403)
+        expect(JSON.parse(res.body)).toMatchObject({ ok: false, error: { code: 'rejected', message: 'forbidden: loopback-only' } })
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
     }
   })
 

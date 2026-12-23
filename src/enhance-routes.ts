@@ -53,9 +53,17 @@ interface AdmissionGate {
  * dispatching to a route handler and passes a live `PeerScope` object as the
  * third argument. Older hosts (`<= 0.2.2`) invoke `handler(req, res)` with two
  * arguments, leaving `peer` undefined so the plugin's own fence stays in force.
+ *
+ * Any object is NOT enough: a future host passing some other third argument
+ * (route metadata, an options bag) must not silently disable the fence. Only
+ * a value carrying the `PeerScope` identity — a `principal` with a string
+ * `kind` — counts; anything else falls back to the plugin's own check.
  */
 function isHostAuthenticated(peer: unknown): boolean {
-  return peer !== undefined && peer !== null && typeof peer === 'object'
+  if (peer === undefined || peer === null || typeof peer !== 'object') return false
+  const principal = (peer as { principal?: unknown }).principal
+  if (principal === undefined || principal === null || typeof principal !== 'object') return false
+  return typeof (principal as { kind?: unknown }).kind === 'string'
 }
 
 /**
@@ -96,7 +104,9 @@ async function serveEnhance(ctx: Context, readConfig: () => Config, gate: Admiss
     if (!trusted) {
       writeJson(res, 403, {
         ok: false,
-        error: { code: 'internal', message: hasAllowlist ? 'forbidden: untrusted host' : 'forbidden: loopback-only' },
+        // `rejected`, not `internal`: the caller was refused by policy, which
+        // is not a plugin fault and must not render as an internal error.
+        error: { code: 'rejected', message: hasAllowlist ? 'forbidden: untrusted host' : 'forbidden: loopback-only' },
       })
       return
     }
@@ -188,8 +198,9 @@ async function serveEnhance(ctx: Context, readConfig: () => Config, gate: Admiss
   // used to hammer the upstream either.
   const now = Date.now()
   // Failure breaker first: a host stuck on a broken route must refuse before
-  // it reads a body or spends a window slot, and the wait is advertised so the
-  // panel can say when to try again.
+  // it spends a window slot or reaches the model, and the wait is advertised
+  // so the panel can say when to try again. (The body has already been read
+  // and validated at this point, so malformed requests never trip or probe it.)
   if (now < gate.cooldownUntil) {
     const retryAfterSeconds = Math.max(1, Math.ceil((gate.cooldownUntil - now) / 1000))
     res.setHeader('Retry-After', String(retryAfterSeconds))

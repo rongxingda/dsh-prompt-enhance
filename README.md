@@ -163,6 +163,7 @@ Set `systemPrompt` in the settings to use your own strategy; `strategyMode` deci
 | Submitting / busy phase or a request already in flight | Refused with "try again in a moment" |
 | Per-minute cap exceeded | `429` (`rate-limit`) with a `Retry-After` in seconds; the host message names the exact wait. The window counts successful calls only — failures do not consume it |
 | Concurrency cap full | `429` (`concurrency-limit`), no `Retry-After` — a slot frees whenever an in-flight call settles |
+| 3 consecutive failed enhancements | Failure breaker: `429` (`cooldown`) with a 30 s pause and `Retry-After`, so a wrong API key / provider cannot be hammered by a retry loop; caller cancellations do not count, and any success resets the streak |
 | Upstream model failure | Stable codes mapped to readable hints: `AUTH` → check API key, `RATE_LIMIT` → retry later, `QUOTA_EXCEEDED` → check balance, `CONTEXT_WINDOW_EXCEEDED` → shorten input, `NO_ADAPTER`/unconfigured → configure a model |
 | Output reaches `maxOutputTokens` | Refused with a hint to raise the cap or shorten the draft |
 | Route's model declares no reasoning capability | The `UNSUPPORTED_REASONING_EFFORT` refusal is not shown: the effort is dropped and the call retried once. `reasoningEffort: inherit` never sends the field, so it never hits this path |
@@ -182,6 +183,7 @@ The host route answers structured errors of the shape `{ code, message?, params?
 | `rejected` | 403 / 413 / 415 / 422 | generic `error.rejected`; with `{ count, max }` it reuses `error.tooLong` | over-length input: `{ count, max }` |
 | `rate-limit` | 429 | `error.rateLimit` | `{ limit, retryAfterSeconds }` |
 | `concurrency-limit` | 429 | `error.concurrencyLimit` | `{ max }` |
+| `cooldown` | 429 | `error.cooldown` | `{ retryAfterSeconds, failures }` |
 | `timeout` | 504 | `error.timeout` | `{ seconds }` |
 | `unconfigured` | 409 | `error.unconfigured` | — |
 | `upstream` | 502 | generic `error.upstream`; with `reason` it uses `error.upstream.{reason}` (`auth` / `invalidCredential` / `rateLimit` / `quota` / `empty` / `contextWindow` / `toolCall` / `maxTokens`) | `{ reason }` |
@@ -198,8 +200,8 @@ Routing follows settings pair → session model → harness default; if all thre
 **Authentication failures**
 The `message` detail line carries the concrete cause (e.g. 401). Check the provider's API key in the harness credential store; quota/balance problems surface as the `quota` hint.
 
-**Rate-limited (429) right after a run of failures**
-Should not happen — the window counts successes only. If it still does, check whether several profiles/processes are mounted (each counts independently and stacks up) or whether `rateLimitPerMinute` is set too low.
+**Paused (429 `cooldown`) after a run of failures**
+That is the failure breaker, not the rate limit: after 3 consecutive failed calls (timeout / upstream error) the route pauses for 30 s so a misconfigured route does not keep hammering the provider. Check the API key and provider/model settings using the detail line in the panel, then retry after the advertised wait. The per-minute `rate-limit` window counts successes only; if you hit `rate-limit` without failures, check whether several profiles/processes are mounted (each counts independently and stacks up) or whether `rateLimitPerMinute` is set too low.
 
 **Poor rewrites (fabrication, dropped requirements, broken formatting)**
 With `strategyMode` set to `replace-default`, a custom `systemPrompt` replaces the built-in strategy entirely — its hard rules (never fabricate, body-only output, mirror the input language) are not retained automatically; carry them into your own text or switch to `extend-default`.
@@ -211,13 +213,13 @@ Since 0.1.6 the host no longer sends Chinese primary-line copy: the browser loca
 
 The enhance route is served by your own dsh host and is **loopback-only by default**, with two explicit remote-access paths depending on your host generation:
 
-- **Host-authenticated admission (`dsh >= 0.2.3`)** — newer hosts run `webserver/authorize` on every registered route by default (`auth: 'required'`), verifying host `--trusted-host` / `Host` / `Origin` / `Sec-Fetch-Site` plus the owner session token/cookie (or remote-relay peer auth) before dispatching and passing a live `peer` scope to the handler. When `peer` is present, the plugin trusts that admission directly — remote/mobile access works out of the box with no extra plugin config, while `enabled`, method, `Content-Type`, body cap, concurrency, and rate-limit guards remain in force.
+- **Host-authenticated admission (`dsh >= 0.2.3`)** — newer hosts run `webserver/authorize` on every registered route by default (`auth: 'required'`), verifying host `--trusted-host` / `Host` / `Origin` / `Sec-Fetch-Site` plus the owner session token/cookie (or remote-relay peer auth) before dispatching and passing a live `peer` scope to the handler. When a `peer` carrying a `principal` identity is present, the plugin trusts that admission directly (any other third-argument shape falls back to the plugin's own fence) — remote/mobile access works out of the box with no extra plugin config, while `enabled`, method, `Content-Type`, body cap, concurrency, and rate-limit guards remain in force.
 - **Socket fence (default on `dsh <= 0.2.2`)** — when no host `peer` is passed and `trustedHosts` is empty, requests from non-loopback addresses are refused (`127.0.0.1` / `::1` only). Note this means *any local process* can call the route on legacy hosts; it carries no user authentication.
 - **Host allowlist & DNS-rebinding defense** — on the default loopback path, the route validates `Host` against `localhost` / `127.0.0.1` / `[::1]` and refuses `Sec-Fetch-Site: cross-site`. Responses are `cache-control: no-store`.
 - **Abuse caps** — an `Origin` gate refuses browser calls from non-local pages, and from pages served by *any other* local port (the origin's port must equal the port the request was addressed to, so a dev tool on `localhost:4000` cannot spend your model quota); the route enforces a concurrency cap (`maxConcurrent`, default 2) and a per-minute rate limit (`rateLimitPerMinute`, default 10), answering `429` beyond either. Both counters live **in a single host process's memory**: multiple processes, a cluster, or several profiles mounting the plugin each count independently, so the global cap would be exceeded — this plugin supports single-process deployments only and ships no shared rate-limit store.
 - **Proxy headers & opt-in `trustedHosts` (`dsh <= 0.2.2`)** — requests carrying `X-Forwarded-For` / `Forwarded` headers are refused by default. If you run an older host (`<= 0.2.2`) behind a reverse proxy or remote relay, you can explicitly list its external `host` or `host:port` in `trustedHosts` (empty by default). Along this opt-in path, `Host` must match an allowlisted authority, `Sec-Fetch-Site: cross-site` is refused, and any browser `Origin` must match `Host` verbatim (exact authority under its scheme). Because `<= 0.2.2` hosts do not attach route-level auth tokens, **always enforce authentication at your reverse proxy/relay** and configure it to forward the original `Host` header (e.g. `proxy_set_header Host $http_host;` in Nginx). Prefer upgrading to `dsh >= 0.2.3` where host-level auth covers the route natively.
 - **Request-level timeouts are the host's and Node's job** — the plugin bounds the body size (including a Content-Length fast reject) and the per-call `timeoutMs`; connection-level timeouts (headers / request timeout / keep-alive) are server-level settings on the shared `http.Server` that a prefix route must not touch, so they fall to the host and Node's defaults (60 s headers / 300 s request).
-- **Prompt-injection boundary** — the draft is framed between `<raw_prompt>` tags, literal closing tags inside the draft are neutralized, and the strategy prompt treats the framed text as pure data. This lowers the risk of simple tag-escape; prompt-based boundaries are best-effort, not a guarantee. Enhancements run with your own credentials and the result is only ever shown back to you.
+- **Prompt-injection boundary** — the draft is framed between `<raw_prompt>` tags, literal framing tags inside the draft (including whitespace-padded spellings) are neutralized, and the strategy prompt treats the framed text as pure data. This lowers the risk of simple tag-escape; prompt-based boundaries are best-effort, not a guarantee. Enhancements run with your own credentials and the result is only ever shown back to you.
 - **Conversation-context data sharing** — when `contextAware` is on (default), the plugin assembles the recent `user`/`assistant` history of the current session (capped by `contextMaxMessages` / `contextMaxChars`) and sends it to the configured LLM alongside the draft. That history may carry secrets the user typed earlier in the session — API keys, tokens, internal hostnames, customer names — which the LLM provider will see verbatim. Treat the switch as the privacy boundary: turn it off (or end the session and start a fresh one before enhancing) when the conversation should not leave the machine. The hard rules on context use in the strategy prompt forbid introducing facts the raw prompt does not support, but they cannot un-share what has already been sent.
 
 ## Architecture
@@ -283,8 +285,8 @@ CI runs typecheck + tests + build on every push/PR and rejects merges where `lib
 
 ## FAQ
 
-**Why is my draft rejected when it contains `/commands` or `@references`?**
-The fill-back writes plain text via `inputActions.setDraft`, which would destroy the chips. Remove them, enhance, then re-insert.
+**Why is my draft rejected when it contains `@references`? What about a leading `/command`?**
+File-reference chips are still refused: the fill-back cannot rebuild them, so remove them, enhance, then re-insert. A leading command chip (e.g. `/plan`) is supported since 0.3.5: only the body after it is rewritten, and both apply and undo rebuild the chip.
 
 **Why isn't over-length input auto-truncated?**
 Truncation silently changes your meaning — the plugin refuses and shows the exact counts instead.

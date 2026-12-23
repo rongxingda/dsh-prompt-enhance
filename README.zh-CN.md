@@ -163,6 +163,7 @@ dsh plugin --profile web remove dsh-prompt-enhance
 | 提交中 / 占用阶段 / 已有请求在途 | 拒绝并提示「稍后再试」 |
 | 每分钟次数超限 | `429`（`rate-limit`），响应携带 `Retry-After` 秒数，宿主消息给出精确等待时长;窗口只统计成功完成的调用——失败不消耗窗口 |
 | 并发已满 | `429`（`concurrency-limit`），无 `Retry-After`——空出的时机不可预测，等一个在途调用结束即可 |
+| 连续 3 次增强失败 | 熔断:`429`(`cooldown`),暂停 30 秒并附 `Retry-After`,避免错误的 API Key / provider 被重试循环持续冲击;调用方中途取消不计入失败,任一次成功即清零 |
 | 上游模型失败 | 稳定错误码映射为可读提示:`AUTH` → 检查 API Key、`RATE_LIMIT` → 稍后重试、`QUOTA_EXCEEDED` → 检查余额、`CONTEXT_WINDOW_EXCEEDED` → 精简输入、`NO_ADAPTER`/未配置 → 先配置模型 |
 | 输出达到 `maxOutputTokens` | 拒绝并提示调大上限或精简原文 |
 | 模型返回空 / 围栏包裹 / 工具调用 | 规范化(剥围栏)或拒绝;可重试 |
@@ -182,6 +183,7 @@ dsh plugin --profile web remove dsh-prompt-enhance
 | `rejected` | 403 / 413 / 415 / 422 | `error.rejected` 通用;携带 `{ count, max }` 时复用 `error.tooLong` | 超长输入: `{ count, max }` |
 | `rate-limit` | 429 | `error.rateLimit` | `{ limit, retryAfterSeconds }` |
 | `concurrency-limit` | 429 | `error.concurrencyLimit` | `{ max }` |
+| `cooldown` | 429 | `error.cooldown` | `{ retryAfterSeconds, failures }` |
 | `timeout` | 504 | `error.timeout` | `{ seconds }` |
 | `unconfigured` | 409 | `error.unconfigured` | — |
 | `upstream` | 502 | `error.upstream` 通用;携带 `reason` 时用 `error.upstream.{reason}`(如 `auth` / `quota` / `rateLimit` / `empty` / `contextWindow` / `toolCall` / `maxTokens` / `invalidCredential`) | `{ reason }` |
@@ -198,8 +200,8 @@ dsh plugin --profile web remove dsh-prompt-enhance
 **「鉴权失败」**
 `message` 细节行会带出具体原因(如 401)。检查对应 provider 在 harness 凭据存储中的 API Key;配额/余额问题对应 `quota` 提示。
 
-**连续失败后立刻被限流(429)**
-不应发生——限流窗口只统计成功调用,失败不消耗窗口。若仍遇到,确认同时挂载了多个 profile / 多进程(各自独立计数会叠加),或 `rateLimitPerMinute` 配置过低。
+**连续失败后被暂停(429 `cooldown`)**
+这是失败熔断,不是限流:连续 3 次调用失败(超时 / 上游错误)后暂停 30 秒,防止配置错误时反复冲击模型服务。先按面板里的详细信息检查 API Key、provider/model 配置,等待提示的秒数后再试。每分钟限流窗口(`rate-limit`)只统计成功调用,失败不会消耗;若在没有失败的情况下遇到 `rate-limit`,确认是否同时挂载了多个 profile / 多进程(各自独立计数会叠加),或 `rateLimitPerMinute` 配置过低。
 
 **结果不理想(编造、丢要求、格式乱)**
 `strategyMode` 为 `replace-default` 时自定义 `systemPrompt` 会整体替换内置策略——内置的「不编造、只输出正文、镜像输入语言」等硬性约束不会自动保留,请自行写入;或改用 `extend-default`。
@@ -211,13 +213,13 @@ dsh plugin --profile web remove dsh-prompt-enhance
 
 增强路由由你自己的 dsh 宿主提供服务,**默认仅限本机访问**,并按宿主版本提供两条显式远程访问路径:
 
-- **宿主统一鉴权放行(`dsh >= 0.2.3`)** —— 新版宿主默认对所有注册路由启用 `auth: 'required'`,先经 `webserver/authorize` 校验宿主 `--trusted-host` / `Host` / `Origin` / `Sec-Fetch-Site` 与会话 token/cookie(或远程中继的 peer 鉴权),通过后才把已验证的 `peer` 对象传给路由 handler。收到 `peer` 时插件直接信任宿主准入,远程/移动端开箱即用、无需额外配置;同时 `enabled` 开关、方法、`Content-Type`、请求体上限、并发与限流守卫仍全部生效。
+- **宿主统一鉴权放行(`dsh >= 0.2.3`)** —— 新版宿主默认对所有注册路由启用 `auth: 'required'`,先经 `webserver/authorize` 校验宿主 `--trusted-host` / `Host` / `Origin` / `Sec-Fetch-Site` 与会话 token/cookie(或远程中继的 peer 鉴权),通过后才把已验证的 `peer` 对象传给路由 handler。收到带 `principal` 身份的 `peer` 时插件直接信任宿主准入(其他形态的第三参数一律回落到插件自己的栅栏),远程/移动端开箱即用、无需额外配置;同时 `enabled` 开关、方法、`Content-Type`、请求体上限、并发与限流守卫仍全部生效。
 - **套接字栅栏(`dsh <= 0.2.2` 默认)** —— 未收到宿主 `peer` 且 `trustedHosts` 为空时,非回环地址(`127.0.0.1` / `::1` 之外)的请求一律拒绝。注意这意味着旧宿主上*本机任意进程*都可以调用该路由;路由本身不带用户鉴权。
 - **Host 白名单与 DNS 重绑定防御** —— 默认回环路径同时校验 `Host` 头是否为 `localhost` / `127.0.0.1` / `[::1]` 并拒绝 `Sec-Fetch-Site: cross-site`。响应均为 `cache-control: no-store`。
 - **滥用上限** —— `Origin` 门拒绝来自非本地页面的浏览器调用,也拒绝来自**其他本地端口**的页面(来源端口必须等于本次请求被投递到的端口,所以 `localhost:4000` 上的开发工具花不掉你的模型额度);路由还执行并发上限(`maxConcurrent`,默认 2)与每分钟限流(`rateLimitPerMinute`,默认 10),超限返回 `429`。这两项计数保存在**单个宿主进程的内存中**——多进程、cluster 或多个 profile 同时挂载时各自独立计数,全局上限会被突破;本插件只支持单进程部署,也不提供共享限流存储。
 - **代理请求与显式 `trustedHosts`(`dsh <= 0.2.2`)** —— 携带 `X-Forwarded-For` / `Forwarded` 头的请求默认一律拒绝。若你在旧版宿主(`<= 0.2.2`)上经反向代理或远程中继访问,可在设置 `trustedHosts` 中显式填入外部访问的裸 `host` 或 `host:port`(默认空)。走该白名单路径时,`Host` 必须命中白名单、`Sec-Fetch-Site: cross-site` 仍被拒绝,且浏览器携带的 `Origin` 必须与 `Host` 严格同源同端口。因 `<= 0.2.2` 宿主没有路由级 token 鉴权,**务必在反向代理/中继层自行开启身份认证**,并配置透传原始 `Host` 头(如 Nginx 的 `proxy_set_header Host $http_host;`)。条件允许时更推荐升级至 `dsh >= 0.2.3` 以使用宿主原生鉴权。
 - **请求级超时由宿主与 Node 兜底** —— 插件层只限制 body 字节数(含 Content-Length 快速拒绝)与单次模型调用的 `timeoutMs`;连接级超时(headers timeout / request timeout / keep-alive)是共享 `http.Server` 的 server 级配置,插件不覆盖,由宿主与 Node 默认值(headers 60 秒 / request 300 秒)兜底。
-- **提示注入边界** —— 草稿被框在 `<raw_prompt>` 标签之间,草稿内的字面闭合标签会被中和,策略提示词把框内文本视为纯数据——降低简单标签逃逸的风险;基于提示词的边界是尽力而为,并非完整防护。增强只使用你自己的凭据,结果也只回显给你本人。
+- **提示注入边界** —— 草稿被框在 `<raw_prompt>` 标签之间,草稿内的字面标签(含带空白的变体写法)会被中和,策略提示词把框内文本视为纯数据——降低简单标签逃逸的风险;基于提示词的边界是尽力而为,并非完整防护。增强只使用你自己的凭据,结果也只回显给你本人。
 - **会话上下文数据外发** —— `contextAware` 默认开启时,本插件会装配当前会话近期的 `user`/`assistant` 历史(条数与字符数受 `contextMaxMessages` / `contextMaxChars` 限制),随草稿一起发给当前配置的 LLM。该历史可能携带你之前在会话里输入过的密钥、token、内网主机名、客户名称等,模型提供方会**原文看到**。把 `contextAware` 视为隐私边界:不该外发的会话先关闭该开关,或结束会话、开新会话再增强。策略提示词里关于上下文的硬性约束可以禁止模型「基于上下文凭空加东西」,但**无法撤回已经发出去的内容**。
 
 ## 架构
@@ -282,8 +284,8 @@ CI 在每次 push/PR 上运行类型检查 + 测试 + 构建,并在 `lib/` 与�
 
 ## FAQ
 
-**为什么草稿里有 `/命令` 或 `@引用` 时被拒绝?**
-回填通过 `inputActions.setDraft` 写纯文本,会破坏引用块。先移除它们,增强后再插回。
+**为什么草稿里有 `@引用` 时被拒绝?开头的 `/命令` 呢?**
+文件引用块仍会被拒绝:回填无法重建引用块,请先移除,增强后再插回。开头的命令块(如 `/计划`)自 0.3.5 起已支持:只增强命令后的正文,回填与撤销都会重建命令块。
 
 **为什么不自动截断超长输入?**
 截断会无声地改变你的原意——插件宁可拒绝并给出精确字符数。

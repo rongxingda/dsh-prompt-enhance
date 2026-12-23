@@ -159,7 +159,7 @@ export function selectTurns(messages: readonly unknown[], options: ContextWindow
  * @returns the text with any framing tag defused.
  */
 function neutralize(text: string): string {
-  return text.replace(/<\/?(conversation_context)>/gi, '<\\/$1>')
+  return text.replace(/<\s*\/?\s*(conversation_context)\s*>/gi, '<\\/$1>')
 }
 
 /**

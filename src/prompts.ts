@@ -49,7 +49,9 @@ export const DEFAULT_SYSTEM_PROMPT = [
  * @returns the user message body.
  */
 export function frameUserPrompt(text: string, context?: string): string {
-  const safe = text.replace(/<\/?(raw_prompt)>/gi, '<\\/$1>')
+  // Tolerant of whitespace inside the tag (`</raw_prompt >`, `< / raw_prompt>`)
+  // so a loosely spelled tag cannot slip past the neutralizer either.
+  const safe = text.replace(/<\s*\/?\s*(raw_prompt)\s*>/gi, '<\\/$1>')
   const head = context !== undefined && context !== '' ? `${context}\n\n` : ''
   return `请重写以下提示词：\n${head}<raw_prompt>\n${safe}\n</raw_prompt>`
 }
