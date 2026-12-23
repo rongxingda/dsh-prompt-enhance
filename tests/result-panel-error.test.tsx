@@ -13,7 +13,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { EnhanceError, EnhanceResult } from '../src/shared/protocol'
 import { en, zh, type PromptEnhanceKey } from '../src/client/locales'
 import { ResultPanel } from '../src/client/ResultPanel'

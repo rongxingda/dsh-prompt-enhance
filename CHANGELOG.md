@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Versions follow [npm](https://www.npmjs.com/package/dsh-prompt-enhance); releases from **0.2.3** onward also have a [GitHub Release](https://github.com/rongxingda/dsh-prompt-enhance/releases) page with notes (0.2.0–0.2.2 are tagged but have no Release page — see this file for their notes).
 
+## 0.3.8 (2026-12-23)
+
+Adapts the package manifest, client type imports, and build/test toolchain to the `dsh 0.3.x` line (`0.3.0-rc.4` / `0.3.0-rc.5`) and its React 19 client runtime while preserving backward compatibility across `0.1.x` and `0.2.x` (resolves `#13`, supersedes `#14`).
+
+- **Top-level `engines.dsh` (`>=0.1.1-rc.2 <0.4.0-0`).** `@deepseek-ai/dsh-app-boot`'s compatibility preflight (`evaluatePluginCompatibility`) inspects top-level `engines.dsh` and never reads the legacy `dsh.engines.dsh` key. Moving the range to `engines.dsh` and widening the ceiling to `<0.4.0-0` admits `0.1.x` (`>=0.1.1-rc.2`), `0.2.x` (including `0.2.3-alpha.4`), and the entire `0.3.x` line (including `0.3.0-rc.4` / `0.3.0-rc.5`), while refusing unverified `0.4.x` releases and `0.4.0-*` prereleases alike.
+- **React 18 & 19 peer compatibility and `0.3.0-rc` build baseline.** `peerDependencies` for `react` and `react-dom` widen to `^18.2.0 || ^19.0.0` so installs succeed cleanly on both React 18 hosts (`dsh <= 0.2.2`) and React 19.3 hosts (`dsh >= 0.2.3-alpha.2` / `0.3.x`). `devDependencies` move onto `@deepseek-ai/dsh-*@^0.3.0-rc.4` (`0.3.0-rc.5`), `@deepseek-ai/cordis@^4.2.1`, `@deepseek-ai/dsh-session-store` (replacing the split `@deepseek-ai/dsh-session`), and `react` / `react-dom` `^19.3.1` (`@types/react` / `@types/react-dom` `~19.3.0`).
+- **Client `/client` subpath type imports & TSX test typechecking.** Migrated `@deepseek-ai/dsh-client-ui-slots` type imports to `@deepseek-ai/dsh-client-ui-slots/client` (matching the dynamic client-plugin layout introduced in `0.2.3-alpha.2`), added `tests/**/*.tsx` to `tsconfig.json`, and added `tests/manifest-compatibility.test.ts` pinning `package.json` directly against `evaluatePluginCompatibility`.
+- **Verification.** Suite: **25 files / 282 cases green** (was 24 / 278); `typecheck` clean across `src/`, `tests/` (`.ts` + `.tsx`), and `scripts/`; `lib/` rebuilds byte-identically with **18 of 18 fields carrying `volatile: true`**.
+
 ## 0.3.7 (2026-12-23)
 
 - **Stricter host-peer detection.** `isHostAuthenticated` used to accept any non-null object as the third handler argument, so a future host passing route metadata or an options bag would have silently disabled the plugin's own fence. It now requires the `PeerScope` identity (`principal.kind` is a string); anything else falls back to the loopback / `trustedHosts` check.

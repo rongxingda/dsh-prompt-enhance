@@ -11,9 +11,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-import { EnhanceButton } from '../src/client/EnhanceButton'
-import { UndoBar } from '../src/client/UndoBar'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { EnhanceButton, type EnhanceButtonProps } from '../src/client/EnhanceButton'
+import { UndoBar, type UndoBarProps } from '../src/client/UndoBar'
 import { requestEnhance, requestEnhanceStream } from '../src/client/enhance-client'
 import { zh } from '../src/client/locales'
 import * as ui from '../src/client/ui-state'
@@ -101,7 +101,7 @@ function renderComposer(
   inputActions: Parameters<typeof EnhanceButton>[0]['inputActions'],
   sessionId: string | undefined,
 ): void {
-  const props = { t, sessionId, useInput: input.useInput, inputActions } as never
+  const props = { t, sessionId, useInput: input.useInput, inputActions } as unknown as EnhanceButtonProps & UndoBarProps
   render(
     <>
       <EnhanceButton {...props} />
@@ -195,10 +195,11 @@ describe('EnhanceButton guard chain', () => {
       set: () => {},
     }
     expect(() => {
+      const bareProps = { t, sessionId: 's1', useInput: bare.useInput, inputActions: { setDraft: vi.fn() } } as unknown as EnhanceButtonProps & UndoBarProps
       render(
         <>
-          <EnhanceButton {...({ t, sessionId: 's1', useInput: bare.useInput, inputActions: { setDraft: vi.fn() } } as never)} />
-          <UndoBar {...({ t, sessionId: 's1', useInput: bare.useInput, inputActions: { setDraft: vi.fn() } } as never)} />
+          <EnhanceButton {...bareProps} />
+          <UndoBar {...bareProps} />
         </>,
       )
     }).not.toThrow()
