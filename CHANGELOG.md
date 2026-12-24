@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Versions follow [npm](https://www.npmjs.com/package/dsh-prompt-enhance); releases from **0.2.3** onward also have a [GitHub Release](https://github.com/rongxingda/dsh-prompt-enhance/releases) page with notes (0.2.0–0.2.2 are tagged but have no Release page — see this file for their notes).
 
+## 0.4.0 (2026-12-24)
+
+Adapts the compatibility manifest and build/test toolchain to the `dsh 0.4.x` line (`0.4.0-alpha.1`, plus `0.3.0-rc.5`) while preserving full backward compatibility across `0.1.x`, `0.2.x`, and `0.3.x`.
+
+- **Widens `engines.dsh` to `>=0.1.1-rc.2 <0.5.0-0`.** Admits `0.4.0-alpha.1` and the entire `0.4.x` release line (alongside `0.1.x`–`0.3.x`), while excluding unverified `0.5.x` releases and `0.5.0-*` prereleases.
+- **Moves build & test gates onto `@deepseek-ai/dsh-*@^0.4.0-alpha.1`.** Upgraded all 11 `@deepseek-ai/dsh-*` devDependencies to `^0.4.0-alpha.1` and `@deepseek-ai/cordis` to `^4.2.2-alpha.3`, and widened `@deepseek-ai/schemastery` to `^3.18.5 || ^3.20.2-alpha.3` so peer resolution succeeds cleanly across both stable (`0.2.x`/`0.3.x`) and `0.4.0-alpha.1` host trees.
+- **Contract audit across `v0.3.0-rc.3`–`v0.4.0-alpha.1`.** Verified against all upstream upgrade guides and tarballs: the plugin uses neither boolean `ctx.on` / `ctx.once` listener shorthands nor `.`-separated Cordis associated service keys, and every host/client contract (`conversation.input.right` / `.dock`, `resolveDraftInput`, `restoreCommand`, `InputState.phase`, `PeerScope`, `LlmRequestPurposeMap`, `MessageSourceMap`, `evaluatePluginCompatibility`, `readPluginMeta`) remains intact.
+- **Verification.** Suite: **25 files / 292 cases green**; `typecheck` clean; `lib/` rebuilds byte-identically with **19 of 19 fields carrying `volatile: true`**.
+
 ## 0.3.9 (2026-12-23)
 
 Fixes both runtime issues reported in `#15`, adds the concise built-in prompt preset inspired by `#12`, localizes `/enhance`, publishes DSH Plugin Manager metadata (`locale/*.json` + `icon.svg`), and upgrades CI workflows to Node 24-native actions.

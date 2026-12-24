@@ -29,7 +29,7 @@ describe('package.json DSH compatibility manifest', () => {
     expect(manifest.dsh).not.toHaveProperty('engines')
   })
 
-  it('admits supported 0.1.x, 0.2.x, and 0.3.x hosts (including prereleases)', () => {
+  it('admits supported 0.1.x, 0.2.x, 0.3.x, and 0.4.x hosts (including prereleases)', () => {
     const supported = [
       '0.1.1-rc.2',
       '0.1.2-alpha.3',
@@ -45,14 +45,18 @@ describe('package.json DSH compatibility manifest', () => {
       '0.3.0-rc.5',
       '0.3.0',
       '0.3.9',
+      '0.4.0-alpha.1',
+      '0.4.0-rc.1',
+      '0.4.0',
+      '0.4.9',
     ]
     for (const version of supported) {
       expect(evaluatePluginCompatibility(manifest, {}, version), `expected ${version} to be admitted`).toBeUndefined()
     }
   })
 
-  it('refuses hosts below the floor or on an unverified 0.4.x line (including 0.4.0 prereleases)', () => {
-    const unsupported = ['0.1.0', '0.1.1-rc.1', '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0']
+  it('refuses hosts below the floor or on an unverified 0.5.x line (including 0.5.0 prereleases)', () => {
+    const unsupported = ['0.1.0', '0.1.1-rc.1', '0.5.0-alpha.1', '0.5.0-rc.1', '0.5.0']
     for (const version of unsupported) {
       const verdict = evaluatePluginCompatibility(manifest, {}, version)
       expect(verdict, `expected ${version} to be refused`).toBeDefined()

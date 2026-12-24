@@ -52,19 +52,20 @@ flowchart LR
 
 ## 环境要求
 
-- `dsh >= 0.1.1-rc.2 < 0.4.0-0` —— 这个区间表示**实际验证过的范围**,而不是无限期的承诺。
+- `dsh >= 0.1.1-rc.2 < 0.5.0-0` —— 这个区间表示**实际验证过的范围**,而不是无限期的承诺。
 - 实测环境:`0.1.1-rc.2`、`0.1.2-alpha.3`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.5`、**`0.2.2-rc.5`** 均已 boot 验证,并已完成对 **`0.2.3-alpha.4`** 与 **`0.3.0-rc.4` / `0.3.0-rc.5`** 的契约与兼容性闸门验证(插件层挂载、增强路由应答、客户端 bundle 构建通过;alpha 上走新版 `ctx.settings.installSection` 注册路径,`0.2.0-rc.2+` 上通过运行时的插件兼容性闸门)。`0.2.1-rc.5` 的适配方式是**逐包对比**:把插件编译所依赖的每个 `@deepseek-ai/dsh-*` 的 rc.2 与 rc.5 发布物做哈希比对,除 `dsh-client-ui-conversation` 之外**全部逐字节相同**;该包新增了 View 标签页的 More 菜单,以及草稿初始化上的 `whenDraftExists` 选项,都不在本插件使用的契约上。在 rc.5 的临时 profile 里:插件正常进入 loader 树,`/prompt-enhance/enhance` 对着在线模型返回真实结果,`/enhance-stream` 正常吐出 SSE 增量帧,宿主自己的 schema 导出把本条目列为 `config100`,且 **每个字段都带 `x-cordis.volatile`**(那次 16/16,加上 `reasoningEffort` 之后是 17/17)——正是 `SettingsForms.describe()` 决定要不要渲染设置页的那个条件。`0.2.1-rc.2` 的验证是**真实宿主的端到端冒烟**:在临时 profile 里装入本地构建后,增强路由对着在线模型返回了真实结果;把该 profile 的 `maxInputChars` 设为 `300` 后,400 字草稿被 `422 {count:400,max:300}` 拒绝,随后**不重启**把它改成 `20000`,同一份草稿立即通过——设置改动确实作用到下一次请求,而不是停在启动时的快照。其中 `0.2.0-rc.2` 的验证包含 **dsh 桌面应用**——也就是本插件日常实际运行的环境。在 `0.2.x` 运行时上,可能会发现**别的**插件从界面消失:凡 `peerDependencies` 把 `@deepseek-ai/dsh-*` 锁在旧区间的 bundle 都会被闸门跳过(实测被跳过的是 `dshmarket`、`dsh-find-plugin`、`dsh-better-sidebar`)。宿主在插件用到的几处 API 上做过破坏性变更:`@deepseek-ai/dsh-settings` 的注册入口在两条早期版本线之间变过,`0.1.5-rc.3` 起 settings 服务改为 `SettingsForms`(不再有同步 `get`),而 `0.2.x` 干脆**删掉了 `installSettingsSection` / `settingsNamespace` 导出**;`dsh-agent-default-model` 把全局默认模型收进了自己的 `ctx.agentDefaultModel.currentSelection()` 服务;浏览器侧的设置镜像则从 `ctx.settingsScope` 迁到了 `ctx.configForms`。插件对每一代形态均做运行时探测并自动适配,无需配置。
 - **`0.2.2-rc.5`**(2026-11-18 起 npm `latest`)上 0.3.4 的构建**原样可用**:`typecheck` 干净、24 文件 / 256 用例全绿、重建产物与已发布的 `lib/` 逐字节相同——所以这条适配线没有单独占一个版本号。插件编译依赖 11 个 `@deepseek-ai/dsh-*`;把它们的 `0.2.1-rc.5` 与 `0.2.2-rc.5` 发布物逐一对比,`InputActions.setDraft(text: string)`、`conversation.input.right` / `.dock` 槽位、整个 `dsh-settings` 类型目录、以及 `GenerateOptions`(`temperature`、`reasoningEffort`、`maxTokens`、`sessionId`)**全部未变**——这条线上新增的只是一个 `llm/models-updated` 事件和模型徽标元数据,插件都不读。唯一发生变化的契约是 `InputState.phase` 多出 `'sending'`,而按钮守卫写的是 `phase !== 'plain'`,新值自动**落进拒绝分支**(fail-closed),不会被误当成空闲输入框。在真实宿主里:插件层正常挂载,`/prompt-enhance/enhance` 2.5 秒返回改写结果,`/enhance-stream` 正常吐增量帧,宿主自己的 schema 导出显示该条目 **17/17 字段带 volatile**(在那次构建里列为 `config125`——`$defs` 编号是每次构建生成的,只能当证据,不能写死)。另外两条输入框行为的变化值得知道:草稿是在宿主确认接收消息之后才清空的,且发送期间输入框只读;附件改为进入输入框即上传——插件本身在有附件时就会拒绝增强。
 - **`0.3.0-rc.4` / `0.3.0-rc.5`**(当前 npm `latest` / `next`):编译与测试门禁现已运行在 `@deepseek-ai/dsh-*@^0.3.0-rc.4`(`0.3.0-rc.5`)、`@deepseek-ai/cordis@^4.2.1`、`@deepseek-ai/schemastery@3.20.1` 与 **React 19.3**(`@types/react` `~19.3.0`,对齐 `0.2.3-alpha.2` 起客户端迁移至 React 19 的运行时)之上;`@deepseek-ai/dsh-client-ui-slots` 类型导入迁至 `/client` 子路径,开发依赖中由 `@deepseek-ai/dsh-session-store` 替代 `@deepseek-ai/dsh-session`,构建产物 `lib/` 保持 **19/19 字段带 volatile**(含新增 `promptStyle`),每次 `ctx.llm.stream` 调用固定携带 `purpose: 'prompt-enhance'`,且实时读取到残缺配置段时缺失字段自动回退为 `DEFAULT_CONFIG`。
-- 上界覆盖整条 `0.3.x` 线(含其预发布版本),`< 0.4.0-0` 同时排除尚未验证的 `0.4.x` 正式版与预发布版。顶层 `engines.dsh` **由 `@deepseek-ai/dsh-app-boot` 强制校验**:宿主启动预检会把不匹配的条目直接 `disabled = true`,要放行必须显式豁免或 `--accept-risk`。所以这个区间写错的结果是**插件不加载**,而不是"只提示一下"。
+- **`0.4.0-alpha.1`**(当前 npm `alpha`):编译与测试门禁现已运行在 `@deepseek-ai/dsh-*@^0.4.0-alpha.1`、`@deepseek-ai/cordis@^4.2.2-alpha.3`、`@deepseek-ai/schemastery@^3.18.5 || ^3.20.2-alpha.3`(解析到 `3.20.2-alpha.3`)与 **React 19.3** 之上。本插件未使用 Cordis `4.2.2` 的破坏性写法(无 `ctx.on` / `ctx.once` 布尔简写,也无 `.` 分隔的关联服务键名)。`dsh-client-ui-conversation`(`conversation.input.right` / `.dock`、`resolveDraftInput`、`restoreCommand`、`InputState.phase`)、`dsh-host-webserver`(`PeerScope`)、`dsh-llm`(`LlmRequestPurposeMap`、`MessageSourceMap`)与 `dsh-app-boot`(`evaluatePluginCompatibility`、`readPluginMeta`)等核心运行时契约均保持不变。
+- 上界覆盖整条 `0.4.x` 线(含其预发布版本),`< 0.5.0-0` 同时排除尚未验证的 `0.5.x` 正式版与预发布版。顶层 `engines.dsh` **由 `@deepseek-ai/dsh-app-boot` 强制校验**:宿主启动预检会把不匹配的条目直接 `disabled = true`,要放行必须显式豁免或 `--accept-risk`。所以这个区间写错的结果是**插件不加载**,而不是"只提示一下"。
 - Node `^22.19.0 || >=24.0.0`(仅从源码构建时需要)
 - 浏览器侧 peer `react` / `react-dom`(`^18.2.0 || ^19.0.0`,同时覆盖 `dsh <= 0.2.2` 的 React 18 与 `dsh >= 0.2.3-alpha.2` 的 React 19)由 Web 壳的模块注册表提供。宿主半区用到的 `@deepseek-ai/dsh-llm` 是**由 dsh 宿主提供的运行时模块,不从 npm 安装**(`lib/` 产物把包引用全部保持为外部),因此声明为**可选** peer:未提供它的环境不会出现安装警告,增强时按正常错误路径报错,而不是加载失败。
 
 | | |
 |---|---|
-| dsh | `>= 0.1.1-rc.2 < 0.4.0-0` |
+| dsh | `>= 0.1.1-rc.2 < 0.5.0-0` |
 | Node | `^22.19.0 \|\| >=24.0.0` |
-| 插件 | `0.3.x` |
+| 插件 | `0.4.x` |
 
 ## 安装
 
