@@ -2,6 +2,10 @@
 
 All notable changes are documented here. Versions follow [npm](https://www.npmjs.com/package/dsh-prompt-enhance); releases from **0.2.3** onward also have a [GitHub Release](https://github.com/rongxingda/dsh-prompt-enhance/releases) page with notes (0.2.0–0.2.2 are tagged but have no Release page — see this file for their notes).
 
+## Unreleased
+
+- **Dev/test baseline moved to `dsh 0.4.0-rc.1` (`cordis@4.3.0`, `schemastery@3.21.0`).** Upgraded all 11 `@deepseek-ai/dsh-*` devDependencies from `^0.4.0-alpha.1` to `^0.4.0-rc.1` and `@deepseek-ai/cordis` from `^4.2.2-alpha.3` to `^4.3.0` (`@deepseek-ai/schemastery` resolves cleanly to `3.21.0`). Audited `.d.ts` diffs across all 15 `@deepseek-ai/*` packages: 9 are byte-identical and 6 contain only additive exports or internal refactors with zero impact on plugin contracts. Suite: **25 files / 292 cases green**; `typecheck` clean; `lib/` rebuilds byte-identically.
+
 ## 0.4.0 (2026-12-24)
 
 Adapts the compatibility manifest and build/test toolchain to the `dsh 0.4.x` line (`0.4.0-alpha.1`, plus `0.3.0-rc.5`) while preserving full backward compatibility across `0.1.x`, `0.2.x`, and `0.3.x`.
